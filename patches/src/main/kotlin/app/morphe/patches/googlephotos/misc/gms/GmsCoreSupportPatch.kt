@@ -37,6 +37,7 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
     },
     finalizeBlock = {
         applyGmsCoreMarsFinalize()
+        applyGmsCorePlayStoreBlockerFinalize()
     },
 ) {
     availability { installer, _ ->
@@ -75,6 +76,15 @@ private fun gmsCoreSupportResourcePatch() =
         toPackageName = MORPHE_PHOTOS_PACKAGE_NAME,
         spoofedPackageSignature = PHOTOS_PACKAGE_SIGNATURE,
         screen = DummyPreferenceScreen.SCREEN,
+        executeBlock = {
+            document("AndroidManifest.xml").use { document ->
+                val manifest = document.getNode("manifest") as Element
+                val vc = manifest.getAttribute("android:versionCode")
+                if (!vc.isNullOrEmpty()) {
+                    PackageNameConfig.originalVersionCode = vc.toInt()
+                }
+            }
+        },
     ) {
         finalize {
             if (PackageNameConfig.isPackageNameChangeEnabled) {
@@ -161,6 +171,10 @@ private fun gmsCoreSupportResourcePatch() =
                         setAttribute("android:name", "android.permission.MANAGE_EXTERNAL_STORAGE")
                     }
                     manifest.appendChild(permNode)
+                }
+
+                if (PackageNameConfig.useOfficialPackageName) {
+                    manifest.setAttribute("android:versionCode", Int.MAX_VALUE.toString())
                 }
             }
 

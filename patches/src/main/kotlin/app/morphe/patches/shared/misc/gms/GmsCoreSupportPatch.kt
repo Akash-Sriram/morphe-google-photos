@@ -62,6 +62,7 @@ object PackageNameConfig {
      */
     var useOfficialPackageName: Boolean = false
     var customPackageName: String = ""
+    var originalVersionCode: Int = 0
 
     val isPackageNameChangeEnabled: Boolean
         get() = !useOfficialPackageName
