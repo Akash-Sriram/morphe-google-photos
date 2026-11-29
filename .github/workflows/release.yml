@@ -37,7 +37,11 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git notes --ref=semantic-release-v1.19.0-dev.2 add -f -m '{"channels":["dev"]}' v1.19.0-dev.2 || true
-          git push origin refs/notes/semantic-release-v1.19.0-dev.2 || true
+          for tag in $(git tag -l "v*-dev.*"); do
+            git notes --ref=semantic-release add -f -m '{"channels":["dev"]}' "$tag" || true
+            git notes --ref="semantic-release-$tag" add -f -m '{"channels":["dev"]}' "$tag" || true
+          done
+          git push origin "refs/notes/*:refs/notes/*" || true
 
       - name: Apply manual release bump override
         if: github.event.inputs.bump != 'auto' && github.event.inputs.bump != ''
