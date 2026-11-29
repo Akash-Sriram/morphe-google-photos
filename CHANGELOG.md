@@ -1,3 +1,10 @@
+## [1.19.0-dev.9](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0-dev.8...v1.19.0-dev.9) (2026-11-29)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Ci:** register git notes for all dev prerelease tags ([2e141f7](https://github.com/Akash-Sriram/morphe-google-photos/commit/2e141f767a6247d84aa67e10fd23a17e262cca5b))
+* **Google Photos - Gms:** disable Play Store updates when official package name is kept ([#96](https://github.com/Akash-Sriram/morphe-google-photos/issues/96)) ([8c70a6e](https://github.com/Akash-Sriram/morphe-google-photos/commit/8c70a6ec5e1ff6bcc50ebfea5ea6c2d14d7a0c32))
+
 ## [1.19.0-dev.8](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0-dev.7...v1.19.0-dev.8) (2026-11-27)
 
 ### 🐛 Bug Fixes
