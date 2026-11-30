@@ -122,6 +122,7 @@ private fun gmsCoreSupportResourcePatch() =
                         }
                     }
 
+                    val isCloneVariant = targetPackageName != MORPHE_PHOTOS_PACKAGE_NAME
                     val providers = manifest.getElementsByTagName("provider").asSequence()
                     for (node in providers) {
                         val provider = node as Element
@@ -130,6 +131,17 @@ private fun gmsCoreSupportResourcePatch() =
                             provider.setAttribute("android:authorities", "$targetPackageName.api.mars")
                         } else if (authorities.startsWith("$originalPackageName.")) {
                             provider.setAttribute("android:authorities", authorities.replace(originalPackageName, targetPackageName))
+                        } else if (isCloneVariant && authorities.isNotEmpty()) {
+                            // Fixed, non package-prefixed authorities (e.g. Samsung's
+                            // SyncStatusContentProvider) would collide between side-by-side
+                            // variants and fail with INSTALL_FAILED_CONFLICTING_PROVIDER.
+                            provider.setAttribute(
+                                "android:authorities",
+                                authorities.split(';').joinToString(";") { authority ->
+                                    if (authority.startsWith("$targetPackageName.")) authority
+                                    else "$targetPackageName.$authority"
+                                },
+                            )
                         }
                     }
                 }

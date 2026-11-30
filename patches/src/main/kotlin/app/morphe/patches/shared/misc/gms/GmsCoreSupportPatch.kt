@@ -18,8 +18,6 @@ import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.patch.InstallerType
 import app.morphe.patcher.patch.Option
 import app.morphe.patcher.patch.PatchAvailability
-import app.morphe.patcher.patch.booleanOption
-import app.morphe.patcher.patch.stringOption
 import app.morphe.util.asSequence
 import app.morphe.util.getNode
 import app.morphe.patches.shared.misc.gms.Constants.ACTIONS
@@ -112,14 +110,6 @@ fun gmsCoreSupportPatch(
         "Leave enabled for standard non-root installs; disable only for rooted system installs using genuine Google Play Services.",
     default = true,
 ) {
-    val keepOfficialPackageNameOption = booleanOption(
-        key = "keepOfficialPackageName",
-        default = false,
-        title = "Keep official package name",
-        description = "Retains the official package name ($fromPackageName) instead of renaming to " +
-            "$toPackageName. Use this on non-root devices where the app is not preinstalled by the OEM.",
-    )
-
     availability { installer, _ ->
         when (installer) {
             InstallerType.MOUNT -> PatchAvailability.UNAVAILABLE
@@ -235,8 +225,6 @@ fun gmsCoreSupportPatch(
     }
 
     execute {
-        PackageNameConfig.useOfficialPackageName = keepOfficialPackageNameOption.value == true
-
         val transformations: List<(String) -> String?> = listOf(
             ::commonTransform,
             ::contentUrisTransform,
