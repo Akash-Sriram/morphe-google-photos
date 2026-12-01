@@ -1,3 +1,4 @@
+import app.morphe.extension.shared.requests.DynamicLinkRedirectResolver;
 import app.morphe.extension.shared.requests.TrustedGoogleMedia;
 import app.morphe.extension.shared.diagnostics.DiagnosticRedactor;
 
@@ -153,6 +154,54 @@ public final class SecurityRegressionTest {
         check("video/3gpp".equals(app.morphe.extension.shared.requests.ExportSafety.resolveMimeType("sample.3gp", null)), "3GP MIME resolution");
         check("image/jpeg".equals(app.morphe.extension.shared.requests.ExportSafety.resolveMimeType("no_extension", null)), "Indeterminate default to image/jpeg");
         check("video/mp4".equals(app.morphe.extension.shared.requests.ExportSafety.resolveMimeType("no_extension", "video/mp4")), "Indeterminate fallback to video");
+
+        // Dynamic link redirect resolver checks (Issue #100)
+        before = opened.size();
+        String embedded = DynamicLinkRedirectResolver.resolve(
+                "https://photos.app.goo.gl/?link=https%3A%2F%2Fphotos.google.com%2Fshare%2FAF1QipTest%3Fkey%3Dabc&apn=com.google.android.apps.photos");
+        check("https://photos.google.com/share/AF1QipTest?key=abc".equals(embedded), "Failed to extract embedded ?link=");
+        check(opened.size() == before, "Embedded ?link= should not open network connection");
+
+        for (String badFdl : new String[]{
+                null, "", "https://evil.invalid/abc", "https://photos.app.goo.gl.evil.invalid/abc",
+                "https://user@photos.app.goo.gl/abc", "https://photos.app.goo.gl:8443/abc",
+                "file:///etc/passwd", "javascript:alert(1)"}) {
+            before = opened.size();
+            check(DynamicLinkRedirectResolver.resolve(badFdl) == null, "Accepted unsafe FDL input: " + badFdl);
+            check(opened.size() == before, "Connected to unsafe FDL host: " + badFdl);
+        }
+
+        redirect = "https://photos.google.com/share/AF1QipShared?key=xyz";
+        before = opened.size();
+        String resolvedShare = DynamicLinkRedirectResolver.resolve("http://photos.app.goo.gl/redirect");
+        check("https://photos.google.com/share/AF1QipShared?key=xyz".equals(resolvedShare), "Failed to resolve short share link");
+        check(opened.size() == before + 1, "Expected exactly 1 redirect hop");
+        check(opened.get(before).disconnected, "Dynamic link connection leaked");
+        check(opened.get(before).getRequestProperty("Authorization") == null, "Dynamic link sent auth header");
+
+        redirect = "https://photos.app.goo.gl/?link=https%3A%2F%2Fphotos.google.com%2Fshare%2FAF1QipHop&apn=com.google.android.apps.photos";
+        before = opened.size();
+        String hopResolved = DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/redirect");
+        check("https://photos.google.com/share/AF1QipHop".equals(hopResolved), "Failed multi-hop ?link= resolution");
+        check(opened.get(before).disconnected, "Hop connection leaked");
+
+        for (String badTarget : new String[]{
+                "https://evil.invalid/share/abc", "http://photos.google.com/share/abc",
+                "https://photos.google.com.evil.invalid/share/abc", "https://user@photos.google.com/share/abc",
+                "https://photos.google.com:8443/share/abc", "/redirect", null}) {
+            redirect = badTarget;
+            before = opened.size();
+            check(DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/redirect") == null,
+                    "Allowed unsafe FDL redirect: " + badTarget);
+            for (FakeConnection conn : opened.subList(before, opened.size())) {
+                check(conn.disconnected, "Failed FDL redirect connection leaked");
+                check("photos.app.goo.gl".equals(conn.getURL().getHost()), "Connected off shortlink host");
+            }
+        }
+        // Non-redirect (200/404) must return null
+        before = opened.size();
+        check(DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/not-found") == null, "Non-redirect should return null");
+        check(opened.get(before).disconnected, "Non-redirect connection leaked");
 
         System.out.println("Passed " + checks + " security checks (no network).");
     }

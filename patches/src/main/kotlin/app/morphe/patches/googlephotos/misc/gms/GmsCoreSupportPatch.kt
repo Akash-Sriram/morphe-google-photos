@@ -33,6 +33,7 @@ val gmsCoreSupportPatch = gmsCoreSupportPatch(
         applyGmsCoreMaps()
         applyGmsCoreBackup()
         applyGmsCoreMars()
+        applyGmsCoreDynamicLinks()
         applyGmsCoreSystemCompat()
     },
     finalizeBlock = {
