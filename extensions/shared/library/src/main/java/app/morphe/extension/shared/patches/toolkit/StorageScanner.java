@@ -1307,6 +1307,14 @@ public class StorageScanner {
         if (sAddMediaToAlbumBuilderClass != null) {
             return sAddMediaToAlbumBuilderClass;
         }
+        String boundBuilder = ToolkitBindings.getAddMediaToAlbumBuilderClass();
+        if (!boundBuilder.isEmpty()) {
+            Class<?> boundClass = ReflectionCache.findClassOrNull(boundBuilder);
+            if (boundClass != null) {
+                sAddMediaToAlbumBuilderClass = boundClass;
+                return boundClass;
+            }
+        }
         try {
             Class<?> taskClass = ReflectionCache.findClass("com.google.android.apps.photos.album.tasks.AddMediaToAlbumTask");
             for (Constructor<?> c : taskClass.getDeclaredConstructors()) {
@@ -1371,7 +1379,9 @@ public class StorageScanner {
                 taskBase = ReflectionCache.findClass("com.google.android.apps.photos.actionqueue.ActionWrapper").getSuperclass();
             } catch (Throwable ignored) {}
 
-            for (String name : ToolkitMappings.TASK_RUNNER_CLASSES) {
+            for (String name : ToolkitBindings.candidates(
+                    ToolkitBindings.getTaskRunnerClass(),
+                    ToolkitMappings.TASK_RUNNER_CLASSES)) {
                 Class<?> clazz = ReflectionCache.findClassOrNull(name);
                 if (clazz != null && tryBindTaskRunner(clazz, taskBase)) {
                     final String resolvedName = name;
@@ -1468,24 +1478,32 @@ public class StorageScanner {
 
     public static Object getServiceLocator(Context context, Class<?> serviceClass) {
         if (context == null || serviceClass == null) return null;
-        for (String slName : ToolkitMappings.SERVICE_LOCATOR_CLASSES) {
-            try {
-                Class<?> slClass = ReflectionCache.findClassOrNull(slName);
-                if (slClass != null) {
-                    Method m = ReflectionCache.getMethod(slClass, ToolkitMappings.SERVICE_LOCATOR_METHOD, Context.class, Class.class);
+        String boundSlMethod = ToolkitBindings.getServiceLocatorMethod();
+        List<String> slMethods = ToolkitBindings.candidates(
+                boundSlMethod, ToolkitMappings.SERVICE_LOCATOR_METHOD, "e");
+        for (String slName : ToolkitBindings.candidates(
+                ToolkitBindings.getServiceLocatorClass(),
+                ToolkitMappings.SERVICE_LOCATOR_CLASSES)) {
+            Class<?> slClass = ReflectionCache.findClassOrNull(slName);
+            if (slClass == null) continue;
+            for (String mName : slMethods) {
+                try {
+                    Method m = ReflectionCache.getMethod(slClass, mName, Context.class, Class.class);
                     if (m != null) {
                         Object res = m.invoke(null, context, serviceClass);
                         if (res != null) return res;
                     }
-                }
-            } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {}
+            }
         }
         return StructuralSymbolResolver.resolveServiceLocator(context, serviceClass);
     }
 
     public static void flushActionQueue(Context context, int accountId, long actionId) {
         if (context == null || actionId <= 0) return;
-        for (String flusherName : ToolkitMappings.ACTION_FLUSHER_CLASSES) {
+        for (String flusherName : ToolkitBindings.candidates(
+                ToolkitBindings.getActionFlusherClass(),
+                ToolkitMappings.ACTION_FLUSHER_CLASSES)) {
             try {
                 Class<?> flusherClass = ReflectionCache.findClassOrNull(flusherName);
                 if (flusherClass != null) {
@@ -1502,6 +1520,21 @@ public class StorageScanner {
 
     public static Object resolveMediaKey(String key) {
         if (key == null) return null;
+        String boundLocalId = ToolkitBindings.getLocalIdClass();
+        if (!boundLocalId.isEmpty()) {
+            Class<?> clazz = ReflectionCache.findClassOrNull(boundLocalId);
+            if (clazz != null) {
+                try {
+                    Method aM = clazz.getMethod("a", String.class);
+                    return aM.invoke(null, key);
+                } catch (Throwable t) {
+                    try {
+                        Constructor<?> keyCtor = clazz.getConstructor(String.class);
+                        return keyCtor.newInstance(key);
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
         try {
             Class<?> delTaskClass = ReflectionCache.findClass("com.google.android.apps.photos.album.removealbum.DeleteSharedCollectionTask");
             for (Constructor<?> c : delTaskClass.getConstructors()) {
@@ -1760,8 +1793,11 @@ public class StorageScanner {
                 Object mbsAction = mbsCtor.newInstance(context, accountId, mbwObj);
 
                 Class<?> wrapperClass = Class.forName("com.google.android.apps.photos.actionqueue.ActionWrapper");
-                Class<?> ltyClass = Class.forName("lty");
-                Constructor<?> wrapperCtor = wrapperClass.getConstructor(int.class, ltyClass);
+                String actionIface = ToolkitBindings.getActionInterfaceClass();
+                Class<?> ltyClass = !actionIface.isEmpty() ? ReflectionCache.findClassOrNull(actionIface) : ReflectionCache.findClassOrNull("lty");
+                Constructor<?> wrapperCtor = ltyClass != null
+                        ? wrapperClass.getConstructor(int.class, ltyClass)
+                        : wrapperClass.getConstructors()[0];
                 Object actionWrapper = wrapperCtor.newInstance(accountId, mbsAction);
 
                 Object res = runTaskSync(context, actionWrapper);
@@ -1933,7 +1969,9 @@ public class StorageScanner {
                 Logger.printInfo(() -> "Adding chunk of " + chunk.size() + " items to cloud album " + envelopeMediaKey + " for account " + accountId);
 
                 Class<?> lamwaClass = null;
-                for (String name : ToolkitMappings.ADD_MEDIA_TO_ENVELOPE_BUILDER_CLASSES) {
+                for (String name : ToolkitBindings.candidates(
+                        ToolkitBindings.getAddMediaToEnvelopeBuilderClass(),
+                        ToolkitMappings.ADD_MEDIA_TO_ENVELOPE_BUILDER_CLASSES)) {
                     lamwaClass = ReflectionCache.findClassOrNull(name);
                     if (lamwaClass != null) break;
                 }
@@ -2208,7 +2246,10 @@ public class StorageScanner {
     private static Object createMediaCollectionForKeys(Context context, int accountId, List<String> mediaKeys) {
         if (mediaKeys == null || mediaKeys.isEmpty()) return null;
         // 1. Static factory f(int accountId, List mediaKeys)
-        for (String[] pair : ToolkitMappings.KEYS_COLLECTION_FACTORIES) {
+        for (String[] pair : ToolkitBindings.pairCandidates(
+                ToolkitBindings.getKeysCollectionClass(),
+                ToolkitBindings.getKeysCollectionMethod(),
+                ToolkitMappings.KEYS_COLLECTION_FACTORIES)) {
             try {
                 Class<?> clazz = ReflectionCache.findClassOrNull(pair[0]);
                 if (clazz != null) {
@@ -2221,7 +2262,9 @@ public class StorageScanner {
         }
 
         // 2. Builder classes
-        for (String bName : ToolkitMappings.KEYS_COLLECTION_BUILDERS) {
+        for (String bName : ToolkitBindings.candidates(
+                ToolkitBindings.getKeysCollectionBuilder(),
+                ToolkitMappings.KEYS_COLLECTION_BUILDERS)) {
             try {
                 Class<?> bClass = ReflectionCache.findClassOrNull(bName);
                 if (bClass != null) {
@@ -2257,7 +2300,9 @@ public class StorageScanner {
 
     private static synchronized void resolveCoreLoader() {
         if (sCoreLoaderResolved) return;
-        for (String name : ToolkitMappings.CORE_MEDIA_LOADER_CLASSES) {
+        for (String name : ToolkitBindings.candidates(
+                ToolkitBindings.getCoreMediaLoaderClass(),
+                ToolkitMappings.CORE_MEDIA_LOADER_CLASSES)) {
             Class<?> c = ReflectionCache.findClassOrNull(name);
             if (c != null && isValidCoreLoader(c)) {
                 sCoreMediaLoaderClass = c;
@@ -2287,7 +2332,9 @@ public class StorageScanner {
         }
 
         if (sDefaultFeaturesRequest == null) {
-            for (String name : new String[]{"ytc", "yyr", "wqb", "yvp"}) {
+            for (String name : ToolkitBindings.candidates(
+                    ToolkitBindings.getFeaturesRequestClass(),
+                    "zex", "yqf", "ytc", "yyr", "wqb", "yvp")) {
                 Class<?> c = ReflectionCache.findClassOrNull(name);
                 if (c != null && android.os.Parcelable.class.isAssignableFrom(c)) {
                     try {
@@ -2369,7 +2416,10 @@ public class StorageScanner {
         try {
             Class<?> wqaClass = null;
             Class<?> wqbClass = null;
-            for (String[] pair : ToolkitMappings.FEATURES_REQUEST_PAIRS) {
+            for (String[] pair : ToolkitBindings.pairCandidates(
+                    ToolkitBindings.getFeaturesRequestBuilderClass(),
+                    ToolkitBindings.getFeaturesRequestClass(),
+                    ToolkitMappings.FEATURES_REQUEST_PAIRS)) {
                 Class<?> b = ReflectionCache.findClassOrNull(pair[0]);
                 Class<?> r = ReflectionCache.findClassOrNull(pair[1]);
                 if (b != null && r != null) {
@@ -2388,14 +2438,18 @@ public class StorageScanner {
             // Add DedupKeyFeature and RemoteMediaKeyFeature directly to builder
             try {
                 Method bMethod = wqaClass.getMethod("b", Class.class);
-                for (String featName : ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES) {
+                for (String featName : ToolkitBindings.candidates(
+                        ToolkitBindings.getDedupKeyFeatureClass(),
+                        ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES)) {
                     Class<?> fc = ReflectionCache.findClassOrNull(featName);
                     if (fc != null) {
                         bMethod.invoke(builder, fc);
                         break;
                     }
                 }
-                for (String featName : ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES) {
+                for (String featName : ToolkitBindings.candidates(
+                        ToolkitBindings.getRemoteMediaKeyFeatureClass(),
+                        ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES)) {
                     Class<?> fc = ReflectionCache.findClassOrNull(featName);
                     if (fc != null) {
                         bMethod.invoke(builder, fc);
@@ -2450,7 +2504,9 @@ public class StorageScanner {
             }
 
             // 5. Archive Features
-            for (String psuCandidate : ToolkitMappings.ARCHIVE_SERVICE_CLASSES) {
+            for (String psuCandidate : ToolkitBindings.candidates(
+                    ToolkitBindings.getArchiveServiceClass(),
+                    ToolkitMappings.ARCHIVE_SERVICE_CLASSES)) {
                 try {
                     Class<?> psuClass = Class.forName(psuCandidate);
                     Field f = psuClass.getField("a");
@@ -2680,6 +2736,108 @@ public class StorageScanner {
         }).start();
     }
 
+    private static Object resolveSourceToken(Context context, Class<?> sourceClass) {
+        if (context == null) return null;
+        String boundClass = ToolkitBindings.getMoveToTrashSourceHelperClass();
+        String boundMethod = ToolkitBindings.getMoveToTrashSourceHelperMethod();
+        if (!boundClass.isEmpty() && !boundMethod.isEmpty()) {
+            try {
+                Class<?> helper = ReflectionCache.findClassOrNull(boundClass);
+                if (helper != null) {
+                    Method m = ReflectionCache.getMethodOrNull(helper, boundMethod, Context.class);
+                    if (m != null) {
+                        Object res = m.invoke(null, context);
+                        if (res != null && (sourceClass == null || sourceClass.isInstance(res))) {
+                            return res;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }
+        for (String helperName : ToolkitBindings.candidates(
+                boundClass, "udm", "ttk", "trf", "two", "rom", "tpk", "trn")) {
+            Class<?> helper = ReflectionCache.findClassOrNull(helperName);
+            if (helper == null) continue;
+            for (Method m : helper.getMethods()) {
+                if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) &&
+                    m.getParameterTypes().length == 1 &&
+                    Context.class.isAssignableFrom(m.getParameterTypes()[0]) &&
+                    (sourceClass != null
+                        ? m.getReturnType().equals(sourceClass)
+                        : !m.getReturnType().equals(void.class))) {
+                    try {
+                        Object res = m.invoke(null, context);
+                        if (res != null) return res;
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        if (sourceClass != null) {
+            try {
+                return sourceClass.getField("a").get(null);
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static Collection<?> buildLocalIdCollection(Collection<String> keys) {
+        if (keys == null || keys.isEmpty()) return Collections.emptyList();
+        List<Object> list = new ArrayList<>(keys.size());
+        for (String k : keys) {
+            Object localId = resolveMediaKey(k);
+            if (localId != null) {
+                list.add(localId);
+            }
+        }
+        return list;
+    }
+
+    private static Object wrapAction(int accountId, Object action) throws Exception {
+        Class<?> wrapperClass = Class.forName("com.google.android.apps.photos.actionqueue.ActionWrapper");
+        String boundIface = ToolkitBindings.getActionInterfaceClass();
+        if (!boundIface.isEmpty()) {
+            Class<?> ifaceClass = ReflectionCache.findClassOrNull(boundIface);
+            if (ifaceClass != null && ifaceClass.isInstance(action)) {
+                return wrapperClass.getConstructor(int.class, ifaceClass).newInstance(accountId, action);
+            }
+        }
+        for (Constructor<?> ctor : wrapperClass.getConstructors()) {
+            Class<?>[] pts = ctor.getParameterTypes();
+            if (pts.length == 2 && pts[0] == int.class && pts[1].isAssignableFrom(action.getClass())) {
+                return ctor.newInstance(accountId, action);
+            }
+        }
+        throw new NoSuchMethodException("No matching ActionWrapper(int, Action) constructor for " + action.getClass().getName());
+    }
+
+    private static Object copyToImmutableList(Collection<?> items) {
+        String boundClass = ToolkitBindings.getImmutableListClass();
+        String boundMethod = ToolkitBindings.getImmutableListCopyMethod();
+        if (!boundClass.isEmpty() && !boundMethod.isEmpty()) {
+            try {
+                Class<?> immClass = ReflectionCache.findClassOrNull(boundClass);
+                if (immClass != null) {
+                    Method m = ReflectionCache.getMethodOrNull(immClass, boundMethod, Collection.class);
+                    if (m != null) return m.invoke(null, items);
+                }
+            } catch (Throwable ignored) {}
+        }
+        for (String[] pair : new String[][]{
+                {"ccrg", "h"},
+                {"cgmi", "h"},
+                {"com.google.common.collect.ImmutableList", "copyOf"}
+        }) {
+            try {
+                Class<?> immClass = ReflectionCache.findClassOrNull(pair[0]);
+                if (immClass != null) {
+                    Method m = ReflectionCache.getMethodOrNull(immClass, pair[1], Collection.class);
+                    if (m != null) return m.invoke(null, items);
+                }
+            } catch (Throwable ignored) {}
+        }
+        return items;
+    }
+
     public static boolean executeOnlineTrashTask(Context context, int accountId, List<MediaItem> items) {
         if (context == null || items == null || items.isEmpty()) return false;
         SafeLog.i("morphe: StorageScanner", "executeOnlineTrashTask: starting for " + items.size() + " items");
@@ -2693,7 +2851,7 @@ public class StorageScanner {
             List<MediaItem> chunk = items.subList(i, Math.min(i + chunkSize, items.size()));
             boolean chunkSuccess = false;
 
-            // Strategy 1: MoveToTrashActionWrapper (Official TaskRunner task with akjz.b REMOTE_ONLY)
+            // Strategy 1: MoveToTrashActionWrapper (Official TaskRunner task with REMOTE_ONLY)
             try {
                 List<?> coreItems = loadCoreMediaItems(context, accountId, chunk);
                 if (!coreItems.isEmpty()) {
@@ -2704,24 +2862,16 @@ public class StorageScanner {
                     Object mediaGroup = mediaGroupClass.getConstructor(Collection.class).newInstance(coreItems);
 
                     Class<?> targetModeClass = pTypes[2];
-                    Object targetMode = targetModeClass.getField("b").get(null);
+                    Object targetMode = null;
+                    try {
+                        targetMode = targetModeClass.getField("b").get(null);
+                    } catch (Throwable tMode) {
+                        Object[] modes = targetModeClass.getEnumConstants();
+                        if (modes != null && modes.length > 1) targetMode = modes[1];
+                    }
 
                     Class<?> sourceClass = pTypes[3];
-                    Object cjizSource = null;
-                    for (String helperName : new String[]{"udm", "ttk", "trf", "two", "rom", "tpk", "trn"}) {
-                        Class<?> helper = ReflectionCache.findClassOrNull(helperName);
-                        if (helper != null) {
-                            for (Method m : helper.getMethods()) {
-                                if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1 &&
-                                    Context.class.isAssignableFrom(m.getParameterTypes()[0]) &&
-                                    m.getReturnType().equals(sourceClass)) {
-                                    cjizSource = m.invoke(null, context);
-                                    break;
-                                }
-                            }
-                        }
-                        if (cjizSource != null) break;
-                    }
+                    Object cjizSource = resolveSourceToken(context, sourceClass);
 
                     Object task = wrapperCtor.newInstance(accountId, mediaGroup, targetMode, cjizSource);
                     Object res = runTaskSync(context, task);
@@ -2737,7 +2887,7 @@ public class StorageScanner {
                 SafeLog.w("morphe: StorageScanner", "MoveToTrashActionWrapper failed for chunk " + chunkIndex, t);
             }
 
-            // Strategy 2: bjir with CORRECT keys (col2 = remote mediaKeys, col3 = dedupKeys)
+            // Strategy 2: MoveToTrashAction (bmpy.r) + ActionWrapper
             if (!chunkSuccess) {
                 try {
                     List<String> chunkMediaKeys = resolveRemoteMediaKeys(context, accountId, chunk);
@@ -2752,79 +2902,55 @@ public class StorageScanner {
                     if (!chunkMediaKeys.isEmpty() || !chunkDedupKeys.isEmpty()) {
                         Class<?> bjirClass = null;
                         Method rMethod = null;
-                        for (String cand : ToolkitMappings.MOVE_TO_TRASH_ACTION_CLASSES) {
+                        String boundTrashMethod = ToolkitBindings.getMoveToTrashActionMethod();
+                        List<String> methodNames = ToolkitBindings.candidates(boundTrashMethod, "r");
+                        for (String cand : ToolkitBindings.candidates(
+                                ToolkitBindings.getMoveToTrashActionClass(),
+                                ToolkitMappings.MOVE_TO_TRASH_ACTION_CLASSES)) {
                             Class<?> c = ReflectionCache.findClassOrNull(cand);
-                            if (c != null) {
-                                for (Method m : c.getMethods()) {
-                                    if (m.getName().equals("r") && java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 6) {
-                                        bjirClass = c;
-                                        rMethod = m;
-                                        break;
-                                    }
+                            if (c == null) continue;
+                            for (Method m : c.getMethods()) {
+                                if (methodNames.contains(m.getName()) &&
+                                    java.lang.reflect.Modifier.isStatic(m.getModifiers()) &&
+                                    m.getParameterTypes().length == 6 &&
+                                    m.getParameterTypes()[0] == int.class &&
+                                    Collection.class.isAssignableFrom(m.getParameterTypes()[1])) {
+                                    bjirClass = c;
+                                    rMethod = m;
+                                    break;
                                 }
                             }
                             if (bjirClass != null) break;
                         }
                         if (bjirClass == null || rMethod == null) {
-                            throw new ClassNotFoundException("MoveToTrashAction class with method r not found");
+                            throw new ClassNotFoundException("MoveToTrashAction class with static 6-arg method not found");
                         }
 
                         Class<?> sourceClass = rMethod.getParameterTypes()[5];
-                        Object cjizSource = null;
-                        for (String helperName : new String[]{"udm", "ttk", "trf", "two", "rom", "tpk", "trn"}) {
-                            Class<?> helper = ReflectionCache.findClassOrNull(helperName);
-                            if (helper != null) {
-                                for (Method m : helper.getMethods()) {
-                                    if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1 &&
-                                        Context.class.isAssignableFrom(m.getParameterTypes()[0]) &&
-                                        m.getReturnType().equals(sourceClass)) {
-                                        cjizSource = m.invoke(null, context);
-                                        break;
-                                    }
-                                }
-                            }
-                            if (cjizSource != null) break;
-                        }
+                        Object cjizSource = resolveSourceToken(context, sourceClass);
 
-                        Collection<?> ahnrCol = null;
                         Collection<String> keyStrings = !chunkMediaKeys.isEmpty() ? chunkMediaKeys : chunkDedupKeys;
-                        for (String ahnsName : new String[]{"ahns", "ahns_placeholder"}) {
-                            Class<?> ahnsClass = ReflectionCache.findClassOrNull(ahnsName);
-                            if (ahnsClass != null) {
-                                try {
-                                    Method aColMethod = ahnsClass.getMethod("a", Collection.class);
-                                    ahnrCol = (Collection<?>) aColMethod.invoke(null, keyStrings);
-                                    break;
-                                } catch (Throwable ignored) {}
-                            }
-                        }
+                        Collection<?> localIds = buildLocalIdCollection(keyStrings);
 
-                        Collection<?> col1 = ahnrCol != null ? ahnrCol : Collections.emptyList();
-                        Collection<String> col2 = chunkMediaKeys; // Remote media keys for PhotosDeleteItemsRequest!
-                        Collection<String> col3 = chunkDedupKeys; // Dedup keys for local tombstone!
-                        Collection<?> col4 = ahnrCol != null ? ahnrCol : Collections.emptyList();
+                        Collection<?> col1 = localIds;
+                        Collection<String> col2 = chunkMediaKeys; // Remote media keys for PhotosDeleteItemsRequest
+                        Collection<String> col3 = chunkDedupKeys; // Dedup keys for local tombstone
+                        Collection<?> col4 = localIds;
 
                         Object bjirAction = rMethod.invoke(null, accountId, col1, col2, col3, col4, cjizSource);
 
                         // 1. Try ActionWrapper execution (official ActionQueue mechanism in Google Photos)
                         try {
-                            Class<?> actionWrapperClass = Class.forName("com.google.android.apps.photos.actionqueue.ActionWrapper");
-                            for (Constructor<?> ctor : actionWrapperClass.getConstructors()) {
-                                Class<?>[] pts = ctor.getParameterTypes();
-                                if (pts.length == 2 && pts[0] == int.class && pts[1].isAssignableFrom(bjirAction.getClass())) {
-                                    Object wrapper = ctor.newInstance(accountId, bjirAction);
-                                    try {
-                                        actionWrapperClass.getMethod("c").invoke(wrapper);
-                                    } catch (Throwable ignored) {}
-                                    Object res = runTaskSync(context, wrapper);
-                                    if (res != null) {
-                                        int status = getTaskStatusCode(res);
-                                        if (status == 200) {
-                                            chunkSuccess = true;
-                                            SafeLog.i("morphe: StorageScanner", "ActionWrapper online trash succeeded for chunk " + chunkIndex);
-                                        }
-                                    }
-                                    break;
+                            Object wrapper = wrapAction(accountId, bjirAction);
+                            try {
+                                wrapper.getClass().getMethod("c").invoke(wrapper);
+                            } catch (Throwable ignored) {}
+                            Object res = runTaskSync(context, wrapper);
+                            if (res != null) {
+                                int status = getTaskStatusCode(res);
+                                if (status == 200) {
+                                    chunkSuccess = true;
+                                    SafeLog.i("morphe: StorageScanner", "ActionWrapper online trash succeeded for chunk " + chunkIndex);
                                 }
                             }
                         } catch (Throwable tWrap) {
@@ -2943,7 +3069,10 @@ public class StorageScanner {
     }
 
     private static Object createTrashMediaCollection(Context context, int accountId) {
-        for (String[] pair : ToolkitMappings.TRASH_FACTORIES) {
+        for (String[] pair : ToolkitBindings.pairCandidates(
+                ToolkitBindings.getTrashFactoryClass(),
+                ToolkitBindings.getTrashFactoryMethod(),
+                ToolkitMappings.TRASH_FACTORIES)) {
             try {
                 Class<?> fClass = ReflectionCache.findClassOrNull(pair[0]);
                 if (fClass != null) {
@@ -2954,16 +3083,9 @@ public class StorageScanner {
             } catch (Throwable ignored) {}
         }
 
-        try {
-            Class<?> fClass = ReflectionCache.findClassOrNull(ToolkitMappings.TRASH_FACTORY_CLASS);
-            if (fClass != null) {
-                Method m = fClass.getMethod(ToolkitMappings.TRASH_FACTORY_METHOD, int.class);
-                Object coll = m.invoke(null, accountId);
-                if (coll != null) return coll;
-            }
-        } catch (Throwable ignored) {}
-
-        for (String tName : ToolkitMappings.TRASH_COLLECTION_CLASSES) {
+        for (String tName : ToolkitBindings.candidates(
+                ToolkitBindings.getTrashCollectionClass(),
+                ToolkitMappings.TRASH_COLLECTION_CLASSES)) {
             try {
                 Class<?> tClass = ReflectionCache.findClassOrNull(tName);
                 if (tClass != null) {
@@ -3005,15 +3127,19 @@ public class StorageScanner {
 
             SafeLog.i("morphe: StorageScanner", "syncCloudTrashToLocalDb: Loaded " + allTrashMedia.size() + " items from trash collection");
 
-            String[] zonCandidates = ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES;
             Class<?> zonClass = null;
-            for (String zc : zonCandidates) {
-                try { zonClass = Class.forName(zc); break; } catch (Throwable ignored) {}
+            for (String zc : ToolkitBindings.candidates(
+                    ToolkitBindings.getDedupKeyFeatureClass(),
+                    ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES)) {
+                zonClass = ReflectionCache.findClassOrNull(zc);
+                if (zonClass != null) break;
             }
-            String[] bamsCandidates = ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES;
             Class<?> bamsClass = null;
-            for (String bc : bamsCandidates) {
-                try { bamsClass = Class.forName(bc); break; } catch (Throwable ignored) {}
+            for (String bc : ToolkitBindings.candidates(
+                    ToolkitBindings.getRemoteMediaKeyFeatureClass(),
+                    ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES)) {
+                bamsClass = ReflectionCache.findClassOrNull(bc);
+                if (bamsClass != null) break;
             }
 
             List<String> dedupKeys = new ArrayList<>();
@@ -3095,15 +3221,19 @@ public class StorageScanner {
                 }
             }
 
-            String[] zonCandidates = ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES;
             Class<?> zonClass = null;
-            for (String zc : zonCandidates) {
-                try { zonClass = Class.forName(zc); break; } catch (Throwable ignored) {}
+            for (String zc : ToolkitBindings.candidates(
+                    ToolkitBindings.getDedupKeyFeatureClass(),
+                    ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES)) {
+                zonClass = ReflectionCache.findClassOrNull(zc);
+                if (zonClass != null) break;
             }
-            String[] bamsCandidates = ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES;
             Class<?> bamsClass = null;
-            for (String bc : bamsCandidates) {
-                try { bamsClass = Class.forName(bc); break; } catch (Throwable ignored) {}
+            for (String bc : ToolkitBindings.candidates(
+                    ToolkitBindings.getRemoteMediaKeyFeatureClass(),
+                    ToolkitMappings.REMOTE_MEDIA_KEY_FEATURE_CLASSES)) {
+                bamsClass = ReflectionCache.findClassOrNull(bc);
+                if (bamsClass != null) break;
             }
 
             for (Object media : allTrashMedia) {
@@ -3200,37 +3330,31 @@ public class StorageScanner {
                         SafeLog.w("morphe: StorageScanner", "RestoreActionTask failed for chunk " + chunkIndex, tTask);
                     }
 
-                    // Strategy 2: Direct restore interface fallback (bmpt in v8.2, bjim in v8.1)
+                    // Strategy 2: Direct restore interface fallback
                     if (!chunkSuccess) {
                         try {
-                            Class<?> restoreInterface = ReflectionCache.findClassOrNull("bmpt");
-                            if (restoreInterface == null) restoreInterface = ReflectionCache.findClassOrNull("bjim");
+                            Class<?> restoreInterface = null;
+                            for (String rName : ToolkitBindings.candidates(
+                                    ToolkitBindings.getRestoreServiceClass(), "bmpt", "bjim")) {
+                                restoreInterface = ReflectionCache.findClassOrNull(rName);
+                                if (restoreInterface != null) break;
+                            }
                             if (restoreInterface != null) {
                                 Object restoreImpl = getServiceLocator(context, restoreInterface);
                                 if (restoreImpl == null) {
-                                    Class<?> implClass = ReflectionCache.findClassOrNull("bmrk");
-                                    if (implClass != null) {
-                                        restoreImpl = implClass.getConstructor(Context.class).newInstance(context);
-                                    }
-                                }
-
-                                Object source = null;
-                                for (String helperName : new String[]{"udm", "ttk", "trf", "two", "rom", "tpk", "trn"}) {
-                                    Class<?> helper = ReflectionCache.findClassOrNull(helperName);
-                                    if (helper != null) {
-                                        for (Method m : helper.getMethods()) {
-                                            if (java.lang.reflect.Modifier.isStatic(m.getModifiers()) && m.getParameterTypes().length == 1 &&
-                                                Context.class.isAssignableFrom(m.getParameterTypes()[0]) &&
-                                                !m.getReturnType().equals(void.class)) {
-                                                source = m.invoke(null, context);
-                                                break;
-                                            }
+                                    for (String implName : ToolkitBindings.candidates(
+                                            ToolkitBindings.getRestoreImplClass(), "bmrk")) {
+                                        Class<?> implClass = ReflectionCache.findClassOrNull(implName);
+                                        if (implClass != null) {
+                                            try {
+                                                restoreImpl = implClass.getConstructor(Context.class).newInstance(context);
+                                                if (restoreImpl != null) break;
+                                            } catch (Throwable ignored) {}
                                         }
                                     }
-                                    if (source != null) break;
                                 }
 
-                                if (restoreImpl != null && source != null) {
+                                if (restoreImpl != null) {
                                     Method aMethod = null;
                                     for (Method m : restoreImpl.getClass().getMethods()) {
                                         if (m.getName().equals("a") && m.getParameterTypes().length == 4 &&
@@ -3242,12 +3366,15 @@ public class StorageScanner {
                                         }
                                     }
                                     if (aMethod != null) {
-                                        Object action = aMethod.invoke(restoreImpl, accountId, coreItems, false, source);
-                                        if (action != null) {
-                                            Method execMethod = action.getClass().getMethod("a");
-                                            Object execRes = execMethod.invoke(action);
-                                            SafeLog.i("morphe: StorageScanner", "Direct restore returned: " + execRes);
-                                            chunkSuccess = true;
+                                        Object source = resolveSourceToken(context, aMethod.getParameterTypes()[3]);
+                                        if (source != null) {
+                                            Object action = aMethod.invoke(restoreImpl, accountId, coreItems, false, source);
+                                            if (action != null) {
+                                                Method execMethod = action.getClass().getMethod("a");
+                                                Object execRes = execMethod.invoke(action);
+                                                SafeLog.i("morphe: StorageScanner", "Direct restore returned: " + execRes);
+                                                chunkSuccess = true;
+                                            }
                                         }
                                     }
                                 }
@@ -3291,7 +3418,7 @@ public class StorageScanner {
                 List<String> chunkRemoteKeys = resolveRemoteMediaKeys(context, accountId, chunk);
                 List<?> coreItems = loadCoreMediaItems(context, accountId, chunk);
 
-                // 1. Dispatch official TaskRunner MediaUndoActionTask
+                // 1. Dispatch official TaskRunner MediaUndoActionTask (supports both archive & unarchive)
                 if (!coreItems.isEmpty()) {
                     try {
                         Class<?> taskClass = Class.forName("com.google.android.apps.photos.undoaction.MediaUndoActionTask");
@@ -3299,112 +3426,164 @@ public class StorageScanner {
                         Class<?> actionInterface = taskCtor.getParameterTypes()[1];
 
                         Constructor<?> archiveActionCtor = null;
-                        for (String name : new String[]{"rxq", "rvh", "rzl", "ptf"}) {
+                        for (String name : ToolkitBindings.candidates(
+                                ToolkitBindings.getArchiveUndoActionClass(),
+                                "shn", "rxq", "rvh", "rzl", "ptf")) {
                             Class<?> c = ReflectionCache.findClassOrNull(name);
-                            if (c != null && actionInterface.isAssignableFrom(c) && c.getConstructors().length > 0) {
-                                archiveActionCtor = c.getConstructors()[0];
-                                break;
+                            if (c != null && actionInterface.isAssignableFrom(c)) {
+                                for (Constructor<?> ctor : c.getConstructors()) {
+                                    Class<?>[] pts = ctor.getParameterTypes();
+                                    if (pts.length == 5 &&
+                                        pts[0] == int.class &&
+                                        pts[1] == boolean.class &&
+                                        pts[2] == int.class &&
+                                        pts[4] == String.class) {
+                                        archiveActionCtor = ctor;
+                                        break;
+                                    }
+                                }
                             }
+                            if (archiveActionCtor != null) break;
                         }
                         if (archiveActionCtor != null) {
                             Class<?> mediaGroupClass = archiveActionCtor.getParameterTypes()[3];
                             Object mediaGroup = mediaGroupClass.getConstructor(Collection.class).newInstance(coreItems);
-                            Object ptfInst = archiveActionCtor.newInstance(accountId, archive, 2, mediaGroup, "UndoableActionManager-Act");
-                            Object undoTask = taskCtor.newInstance("UndoableActionManager-Act", ptfInst, false, true);
+                            Object undoAction = archiveActionCtor.newInstance(accountId, archive, 2, mediaGroup, "UndoableActionManager-Act");
+                            Object undoTask = taskCtor.newInstance("UndoableActionManager-Act", undoAction, false, true);
                             Object res = runTaskSync(context, undoTask);
-                            if (res != null) {
-                                int statusCode = getTaskStatusCode(res);
-                                if (statusCode == 200) chunkSuccess = true;
-                            } else {
+                            if (res != null && getTaskStatusCode(res) == 200) {
                                 chunkSuccess = true;
+                                SafeLog.i("morphe: StorageScanner", "MediaUndoActionTask succeeded for chunk " + chunkIndex + "/" + totalChunks);
                             }
-                            SafeLog.i("morphe: StorageScanner", "Dispatched MediaUndoActionTask chunk " + chunkIndex + "/" + totalChunks);
                         }
                     } catch (Throwable tTask) {
                         SafeLog.w("morphe: StorageScanner", "Error running MediaUndoActionTask chunk " + chunkIndex + ": " + tTask.getMessage());
-                        // Fallback: direct archive service invocation (rsr.a / psu.a)
-                        for (String psuCandidate : ToolkitMappings.ARCHIVE_SERVICE_CLASSES) {
-                            try {
-                                Class<?> psuClass = Class.forName(psuCandidate);
-                                Object psuInst = getServiceLocator(context, psuClass);
-                                if (psuInst != null) {
-                                    Method aMethod = psuClass.getMethod("a", int.class, List.class, boolean.class, int.class);
-                                    Object res = aMethod.invoke(psuInst, accountId, coreItems, archive, 2);
-                                    if (res != null) {
-                                        chunkSuccess = true;
-                                        break;
-                                    }
+                    }
+
+                    // 2. Unobfuscated ArchiveTask fallback (archive == true)
+                    if (!chunkSuccess && archive) {
+                        try {
+                            Class<?> archTaskClass = ReflectionCache.findClassOrNull("com.google.android.apps.photos.archive.ArchiveTask");
+                            if (archTaskClass != null) {
+                                Constructor<?> ctor = archTaskClass.getConstructor(int.class, Set.class, int.class);
+                                Object archTask = ctor.newInstance(accountId, new LinkedHashSet<>(coreItems), 2);
+                                Object res = runTaskSync(context, archTask);
+                                if (res != null && getTaskStatusCode(res) == 200) {
+                                    chunkSuccess = true;
+                                    SafeLog.i("morphe: StorageScanner", "ArchiveTask succeeded for chunk " + chunkIndex + "/" + totalChunks);
                                 }
-                            } catch (Throwable tPsu) {
-                                SafeLog.w("morphe: StorageScanner", "Error in " + psuCandidate + ".a fallback: " + tPsu.getMessage());
+                            }
+                        } catch (Throwable tArchTask) {
+                            SafeLog.w("morphe: StorageScanner", "ArchiveTask fallback failed chunk " + chunkIndex + ": " + tArchTask.getMessage());
+                        }
+                    }
+
+                    // 3. Direct Archive Service invocation (OptimisticArchiveHdl: shd.a)
+                    if (!chunkSuccess) {
+                        String boundSvcMethod = ToolkitBindings.getArchiveServiceMethod();
+                        List<String> svcMethods = ToolkitBindings.candidates(boundSvcMethod, "a");
+                        for (String svcCandidate : ToolkitBindings.candidates(
+                                ToolkitBindings.getArchiveServiceClass(),
+                                ToolkitMappings.ARCHIVE_SERVICE_CLASSES)) {
+                            try {
+                                Class<?> svcClass = ReflectionCache.findClassOrNull(svcCandidate);
+                                if (svcClass == null) continue;
+                                Object svcInst = getServiceLocator(context, svcClass);
+                                if (svcInst == null) {
+                                    try {
+                                        svcInst = svcClass.getConstructor(Context.class).newInstance(context);
+                                    } catch (Throwable ignored) {}
+                                }
+                                if (svcInst != null) {
+                                    for (String mName : svcMethods) {
+                                        Method aMethod = ReflectionCache.getMethodOrNull(
+                                                svcClass, mName, int.class, List.class, boolean.class, int.class);
+                                        if (aMethod == null) continue;
+                                        Object res = aMethod.invoke(svcInst, accountId, coreItems, archive, 2);
+                                        if (res != null) {
+                                            if (res instanceof Future) {
+                                                ((Future<?>) res).get(15, TimeUnit.SECONDS);
+                                            } else {
+                                                try {
+                                                    Method getRes = res.getClass().getMethod("a");
+                                                    getRes.invoke(res);
+                                                } catch (Throwable ignored) {}
+                                            }
+                                            chunkSuccess = true;
+                                            SafeLog.i("morphe: StorageScanner", "Archive service " + svcCandidate + "." + mName + " succeeded for chunk " + chunkIndex);
+                                            break;
+                                        }
+                                    }
+                                    if (chunkSuccess) break;
+                                }
+                            } catch (Throwable tSvc) {
+                                SafeLog.w("morphe: StorageScanner", "Error in " + svcCandidate + " archive service fallback: " + tSvc.getMessage());
                             }
                         }
                     }
                 }
 
-                // 2. Dispatch online mutation RPC and ActionQueue via psz
-                if (!chunkRemoteKeys.isEmpty()) {
+                // 4. Fallback: OptimisticAction builder (shh -> shi) + ActionWrapper
+                if (!chunkSuccess && !chunkRemoteKeys.isEmpty()) {
                     try {
-                        Class<?> psyClass = null;
-                        for (String psyCandidate : ToolkitMappings.ARCHIVE_BUILDER_CLASSES) {
-                            try {
-                                psyClass = Class.forName(psyCandidate);
-                                if (psyClass != null) break;
-                            } catch (Throwable ignored) {}
+                        Class<?> builderClass = null;
+                        for (String bCandidate : ToolkitBindings.candidates(
+                                ToolkitBindings.getArchiveBuilderClass(),
+                                ToolkitMappings.ARCHIVE_BUILDER_CLASSES)) {
+                            Class<?> c = ReflectionCache.findClassOrNull(bCandidate);
+                            if (c != null && ReflectionCache.getMethodOrNull(c, "d", int.class) != null) {
+                                builderClass = c;
+                                break;
+                            }
                         }
-                        if (psyClass == null) {
+                        if (builderClass == null) {
                             throw new ClassNotFoundException("Archive builder class not found");
                         }
-                        Object builder = psyClass.getConstructor().newInstance();
-                        Method dMethod = psyClass.getMethod("d", int.class);
-                        dMethod.invoke(builder, accountId);
-                        psyClass.getField("b").setBoolean(builder, archive);
-                        psyClass.getField("c").setInt(builder, 2);
-                        Method cMethod = psyClass.getMethod("c", List.class);
-                        cMethod.invoke(builder, chunkRemoteKeys);
-                        Method buildMethod = psyClass.getMethod("a");
-                        Object pszInst = buildMethod.invoke(builder);
-
-                        // Direct synchronous RPC (BatchSetArchiveStateRequest)
-                        try {
-                            Method hMethod = pszInst.getClass().getMethod("h", Context.class, int.class);
-                            Object future = hMethod.invoke(pszInst, context, 0);
-                            if (future instanceof Future) {
-                                try {
-                                    ((Future<?>) future).get(15, TimeUnit.SECONDS);
-                                    chunkSuccess = true;
-                                    SafeLog.i("morphe: StorageScanner", "Direct archive RPC confirmed chunk " + chunkIndex + "/" + totalChunks);
-                                } catch (Throwable tWait) {
-                                    SafeLog.w("morphe: StorageScanner", "Direct archive RPC wait chunk " + chunkIndex + ": " + tWait.getMessage());
-                                }
-                            }
-                        } catch (Throwable tRpc) {
-                            SafeLog.w("morphe: StorageScanner", "Error invoking psz.h RPC chunk " + chunkIndex + ": " + tRpc.getMessage());
+                        Object builder = builderClass.getConstructor().newInstance();
+                        builderClass.getMethod("d", int.class).invoke(builder, accountId);
+                        builderClass.getField("b").setBoolean(builder, archive);
+                        builderClass.getField("c").setInt(builder, 2);
+                        Method cMethod = ReflectionCache.getMethodOrNull(builderClass, "c", List.class);
+                        if (cMethod != null) {
+                            cMethod.invoke(builder, chunkRemoteKeys);
                         }
+                        Object actionInst = builderClass.getMethod("a").invoke(builder);
 
                         // Enqueue via ActionWrapper & flush with flusher
                         try {
-                            Class<?> wrapperClass = Class.forName("com.google.android.apps.photos.actionqueue.ActionWrapper");
-                            Class<?> ltyClass = Class.forName("lty");
-                            Constructor<?> wrapperCtor = wrapperClass.getConstructor(int.class, ltyClass);
-                            Object actionWrapper = wrapperCtor.newInstance(accountId, pszInst);
-
+                            Object actionWrapper = wrapAction(accountId, actionInst);
                             Object res = runTaskSync(context, actionWrapper);
-
                             if (res != null) {
                                 Bundle bundle = getTaskResultBundle(res);
                                 long actionId = bundle != null ? bundle.getLong("LocalResult__action_id", -1L) : -1L;
                                 if (actionId != -1L) {
                                     flushActionQueue(context, accountId, actionId);
                                     chunkSuccess = true;
-                                    SafeLog.i("morphe: StorageScanner", "ActionQueue flushed chunk " + chunkIndex + "/" + totalChunks);
+                                    SafeLog.i("morphe: StorageScanner", "Archive ActionQueue flushed chunk " + chunkIndex + "/" + totalChunks);
+                                } else if (getTaskStatusCode(res) == 200) {
+                                    chunkSuccess = true;
                                 }
                             }
                         } catch (Throwable tQueue) {
-                            SafeLog.w("morphe: StorageScanner", "Error in ActionWrapper/flusher chunk " + chunkIndex + ": " + tQueue.getMessage());
+                            SafeLog.w("morphe: StorageScanner", "Error in archive ActionWrapper/flusher chunk " + chunkIndex + ": " + tQueue.getMessage());
                         }
-                    } catch (Throwable tPsz) {
-                        SafeLog.w("morphe: StorageScanner", "Error constructing psz chunk " + chunkIndex + ": " + tPsz.getMessage());
+
+                        // Direct synchronous RPC fallback if ActionWrapper did not succeed
+                        if (!chunkSuccess) {
+                            try {
+                                Method hMethod = actionInst.getClass().getMethod("h", Context.class, int.class);
+                                Object future = hMethod.invoke(actionInst, context, 0);
+                                if (future instanceof Future) {
+                                    ((Future<?>) future).get(15, TimeUnit.SECONDS);
+                                    chunkSuccess = true;
+                                    SafeLog.i("morphe: StorageScanner", "Direct archive RPC confirmed chunk " + chunkIndex + "/" + totalChunks);
+                                }
+                            } catch (Throwable tRpc) {
+                                SafeLog.w("morphe: StorageScanner", "Error invoking direct archive RPC chunk " + chunkIndex + ": " + tRpc.getMessage());
+                            }
+                        }
+                    } catch (Throwable tBuilder) {
+                        SafeLog.w("morphe: StorageScanner", "Error constructing archive optimistic action chunk " + chunkIndex + ": " + tBuilder.getMessage());
                     }
                 }
             } catch (Throwable tChunk) {
@@ -3639,7 +3818,9 @@ public class StorageScanner {
     private static List<?> loadDirectMarsMedia(Context context, int accountId, List<MediaItem> items) {
         List<Object> matched = new ArrayList<>();
         try {
-            String[] marsCollClasses = ToolkitMappings.MARS_COLLECTION_CLASSES;
+            List<String> marsCollClasses = ToolkitBindings.candidates(
+                    ToolkitBindings.getMarsCollectionClass(),
+                    ToolkitMappings.MARS_COLLECTION_CLASSES);
             Object marsColl = null;
             for (String cn : marsCollClasses) {
                 try {
@@ -3666,10 +3847,12 @@ public class StorageScanner {
                             if (mi.dedupKey != null && !mi.dedupKey.isEmpty()) targetKeys.add(mi.dedupKey);
                             if (mi.mediaKey != null && !mi.mediaKey.isEmpty()) targetKeys.add(mi.mediaKey);
                         }
-                        String[] zonCandidates = ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES;
                         Class<?> zonClass = null;
-                        for (String zc : zonCandidates) {
-                            try { zonClass = Class.forName(zc); break; } catch (Throwable ignored) {}
+                        for (String zc : ToolkitBindings.candidates(
+                                ToolkitBindings.getDedupKeyFeatureClass(),
+                                ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES)) {
+                            zonClass = ReflectionCache.findClassOrNull(zc);
+                            if (zonClass != null) break;
                         }
                         for (Object media : allLoaded) {
                             String dKey = (zonClass != null) ? extractDedupKey(media, zonClass) : null;
@@ -3723,24 +3906,18 @@ public class StorageScanner {
             }
 
             try {
-                Object immutableList = null;
-                try {
-                    Class<?> ccrgClass = Class.forName("ccrg");
-                    Method copyOfMethod = ccrgClass.getMethod("h", Collection.class);
-                    immutableList = copyOfMethod.invoke(null, chunkCore);
-                } catch (Throwable tCcrg) {
-                    try {
-                        Class<?> ccrgClass = Class.forName("com.google.common.collect.ImmutableList");
-                        Method copyOfMethod = ccrgClass.getMethod("copyOf", Collection.class);
-                        immutableList = copyOfMethod.invoke(null, chunkCore);
-                    } catch (Throwable ignored) {}
-                }
-                if (immutableList == null) immutableList = chunkCore;
+                Object immutableList = copyToImmutableList(chunkCore);
 
                 String taskName = "com.google." + "android.apps.photos.mars.actionhandler.impl.MarsMoveHandlerImpl.MarsRemoveTask";
 
                 Object task = null;
-                String[][] configs = ToolkitMappings.MARS_REMOVE_CONFIGS;
+                List<String[]> configs = new ArrayList<>();
+                String boundMars = ToolkitBindings.getMarsRemoveConfig();
+                if (!boundMars.isEmpty()) {
+                    String[] parts = boundMars.split(",");
+                    if (parts.length == 5) configs.add(parts);
+                }
+                Collections.addAll(configs, ToolkitMappings.MARS_REMOVE_CONFIGS);
 
                 for (String[] cfg : configs) {
                     try {
@@ -4153,8 +4330,10 @@ public class StorageScanner {
 
     private static Object createLocalId(String key) {
         if (key == null || key.isEmpty()) return null;
-        String[] candidates = new String[]{"ajzv", "ahnr", "ahnl", "aijl"};
-        for (String cName : candidates) {
+        Object resolved = resolveMediaKey(key);
+        if (resolved != null) return resolved;
+        for (String cName : ToolkitBindings.candidates(
+                ToolkitBindings.getLocalIdClass(), "ajzv", "ahnr", "ahnl", "aijl")) {
             try {
                 Class<?> clazz = Class.forName(cName);
                 Method m = clazz.getMethod("a", String.class);
@@ -4276,10 +4455,12 @@ public class StorageScanner {
                             if (mi.dedupKey != null && !mi.dedupKey.isEmpty()) targetKeys.add(mi.dedupKey);
                             if (mi.mediaKey != null && !mi.mediaKey.isEmpty()) targetKeys.add(mi.mediaKey);
                         }
-                        String[] zonCandidates = new String[] {"zon", "zoi", "zog", "zkr"};
                         Class<?> zonClass = null;
-                        for (String zc : zonCandidates) {
-                            try { zonClass = Class.forName(zc); break; } catch (Throwable ignored) {}
+                        for (String zc : ToolkitBindings.candidates(
+                                ToolkitBindings.getDedupKeyFeatureClass(),
+                                ToolkitMappings.DEDUP_KEY_FEATURE_CLASSES)) {
+                            zonClass = ReflectionCache.findClassOrNull(zc);
+                            if (zonClass != null) break;
                         }
                         for (Object media : allLoaded) {
                             String dKey = (zonClass != null) ? extractDedupKey(media, zonClass) : null;
@@ -4321,9 +4502,11 @@ public class StorageScanner {
                     Object collection = createAlbumCollection(context, accountId, albumMediaKey);
                     Object task = null;
 
-                    // Strategy 1: Static task factory via ToolkitMappings.PRIVATE_ALBUM_REMOVE_CLASSES (omn.a / osi.c / iyo.r)
+                    // Strategy 1: Static task factory via ToolkitBindings / PRIVATE_ALBUM_REMOVE_CLASSES
                     if (collection != null) {
-                        for (String rClassCandidate : ToolkitMappings.PRIVATE_ALBUM_REMOVE_CLASSES) {
+                        for (String rClassCandidate : ToolkitBindings.candidates(
+                                ToolkitBindings.getPrivateAlbumRemoveClass(),
+                                ToolkitMappings.PRIVATE_ALBUM_REMOVE_CLASSES)) {
                             try {
                                 Class<?> rClazz = ReflectionCache.findClassOrNull(rClassCandidate);
                                 if (rClazz != null) {
@@ -4843,9 +5026,16 @@ public class StorageScanner {
         }
 
         if ("toTrash".equals(actionId)) {
+            boolean hasCloudItems = items != null && !items.isEmpty()
+                    && !resolveRemoteMediaKeys(context, account.accountId, items).isEmpty();
             // 1. Invoke official Google Photos MoveToTrashActionWrapper synchronously FIRST
             boolean dispatchedOnlineTrash = executeOnlineTrashTask(context, account.accountId, items);
-            Logger.printInfo(() -> "Executed official online trash task: " + dispatchedOnlineTrash);
+            Logger.printInfo(() -> "Executed official online trash task: " + dispatchedOnlineTrash + " (hasCloudItems=" + hasCloudItems + ")");
+
+            if (hasCloudItems && !dispatchedOnlineTrash) {
+                return new ActionResult(false, 0,
+                        "Cloud trash failed: Google Photos rejected or could not dispatch the server trash action. No local changes were made.");
+            }
 
 
             // 2. Invoke official Google Photos DeleteSharedCollectionTask / mne synchronously SECOND while envelopes/collections are intact
@@ -4915,8 +5105,11 @@ public class StorageScanner {
         int count = (items != null) ? items.size() : 0;
         long now = System.currentTimeMillis();
 
+        boolean hasCloudItems = items != null && !items.isEmpty()
+                && !resolveRemoteMediaKeys(context, account.accountId, items).isEmpty();
+
         // Dispatch online RPC tasks first, before opening a local database transaction,
-        // so background/worker tasks and psu.a do not experience SQLite lock contention.
+        // so background/worker tasks and archive service do not experience SQLite lock contention.
         if ("restoreTrash".equals(actionId)) {
             boolean dispatchedOnlineRestore = executeOnlineRestoreTask(context, account.accountId, items);
             Logger.printInfo(() -> "Dispatched official online restore task: " + dispatchedOnlineRestore);
@@ -4926,15 +5119,31 @@ public class StorageScanner {
         } else if ("toArchive".equals(actionId)) {
             boolean dispatchedOnlineArchive = executeOnlineArchiveTask(context, account.accountId, items, true);
             Logger.printInfo(() -> "Dispatched official online archive task: " + dispatchedOnlineArchive);
+            if (hasCloudItems && !dispatchedOnlineArchive) {
+                return new ActionResult(false, 0,
+                        "Cloud archive failed: unable to sync archive state to Google Photos servers. No local changes were made.");
+            }
         } else if ("unArchive".equals(actionId)) {
             boolean dispatchedOnlineUnarchive = executeOnlineArchiveTask(context, account.accountId, items, false);
             Logger.printInfo(() -> "Dispatched official online unarchive task: " + dispatchedOnlineUnarchive);
+            if (hasCloudItems && !dispatchedOnlineUnarchive) {
+                return new ActionResult(false, 0,
+                        "Cloud unarchive failed: unable to sync unarchive state to Google Photos servers. No local changes were made.");
+            }
         } else if ("toFavorite".equals(actionId)) {
             boolean dispatchedOnlineFav = executeOnlineFavoriteTask(context, account.accountId, items, true);
             Logger.printInfo(() -> "Dispatched official online favorite task: " + dispatchedOnlineFav);
+            if (hasCloudItems && !dispatchedOnlineFav) {
+                return new ActionResult(false, 0,
+                        "Cloud favorite failed: unable to sync favorite state to Google Photos servers. No local changes were made.");
+            }
         } else if ("unFavorite".equals(actionId)) {
             boolean dispatchedOnlineUnfav = executeOnlineFavoriteTask(context, account.accountId, items, false);
             Logger.printInfo(() -> "Dispatched official online unfavorite task: " + dispatchedOnlineUnfav);
+            if (hasCloudItems && !dispatchedOnlineUnfav) {
+                return new ActionResult(false, 0,
+                        "Cloud unfavorite failed: unable to sync favorite state to Google Photos servers. No local changes were made.");
+            }
         }
 
         SQLiteDatabase db = null;

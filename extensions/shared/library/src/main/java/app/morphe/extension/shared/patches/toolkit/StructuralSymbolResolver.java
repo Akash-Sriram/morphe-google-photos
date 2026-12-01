@@ -92,8 +92,10 @@ public final class StructuralSymbolResolver {
             }
         }
 
-        // Search static candidates first
-        for (String slName : ToolkitMappings.SERVICE_LOCATOR_CLASSES) {
+        // Search bound & static candidates first
+        for (String slName : ToolkitBindings.candidates(
+                ToolkitBindings.getServiceLocatorClass(),
+                ToolkitMappings.SERVICE_LOCATOR_CLASSES)) {
             try {
                 Class<?> slClass = ReflectionCache.findClassOrNull(slName);
                 if (slClass != null) {
@@ -169,8 +171,11 @@ public final class StructuralSymbolResolver {
             } catch (Throwable ignored) {}
         }
 
-        // Heuristic 1: Scan TRASH_FACTORIES pairs
-        for (String[] pair : ToolkitMappings.TRASH_FACTORIES) {
+        // Heuristic 1: Scan bound & TRASH_FACTORIES pairs
+        for (String[] pair : ToolkitBindings.pairCandidates(
+                ToolkitBindings.getTrashFactoryClass(),
+                ToolkitBindings.getTrashFactoryMethod(),
+                ToolkitMappings.TRASH_FACTORIES)) {
             try {
                 Class<?> fClass = ReflectionCache.findClassOrNull(pair[0]);
                 if (fClass != null) {
@@ -192,8 +197,10 @@ public final class StructuralSymbolResolver {
             } catch (Throwable ignored) {}
         }
 
-        // Heuristic 2: Scan TRASH_COLLECTION_CLASSES
-        for (String tName : ToolkitMappings.TRASH_COLLECTION_CLASSES) {
+        // Heuristic 2: Scan bound & TRASH_COLLECTION_CLASSES
+        for (String tName : ToolkitBindings.candidates(
+                ToolkitBindings.getTrashCollectionClass(),
+                ToolkitMappings.TRASH_COLLECTION_CLASSES)) {
             try {
                 Class<?> tClass = ReflectionCache.findClassOrNull(tName);
                 if (tClass != null) {
@@ -251,6 +258,15 @@ public final class StructuralSymbolResolver {
             String[] parts = cached.split(",");
             if (parts.length == 5) {
                 if (verifyMarsConfig(parts)) return parts;
+            }
+        }
+
+        String boundMars = ToolkitBindings.getMarsRemoveConfig();
+        if (!boundMars.isEmpty()) {
+            String[] parts = boundMars.split(",");
+            if (parts.length == 5 && verifyMarsConfig(parts)) {
+                setCachedString(context, "mars_remove_config", boundMars);
+                return parts;
             }
         }
 
@@ -318,8 +334,11 @@ public final class StructuralSymbolResolver {
             } catch (Throwable ignored) {}
         }
 
-        // Heuristic 1: Scan KEYS_COLLECTION_FACTORIES
-        for (String[] pair : ToolkitMappings.KEYS_COLLECTION_FACTORIES) {
+        // Heuristic 1: Scan bound & KEYS_COLLECTION_FACTORIES
+        for (String[] pair : ToolkitBindings.pairCandidates(
+                ToolkitBindings.getKeysCollectionClass(),
+                ToolkitBindings.getKeysCollectionMethod(),
+                ToolkitMappings.KEYS_COLLECTION_FACTORIES)) {
             try {
                 Class<?> clazz = ReflectionCache.findClassOrNull(pair[0]);
                 if (clazz != null) {
@@ -342,8 +361,10 @@ public final class StructuralSymbolResolver {
             } catch (Throwable ignored) {}
         }
 
-        // Heuristic 2: Scan KEYS_COLLECTION_BUILDERS
-        for (String bName : ToolkitMappings.KEYS_COLLECTION_BUILDERS) {
+        // Heuristic 2: Scan bound & KEYS_COLLECTION_BUILDERS
+        for (String bName : ToolkitBindings.candidates(
+                ToolkitBindings.getKeysCollectionBuilder(),
+                ToolkitMappings.KEYS_COLLECTION_BUILDERS)) {
             try {
                 Class<?> bClass = ReflectionCache.findClassOrNull(bName);
                 if (bClass != null) {

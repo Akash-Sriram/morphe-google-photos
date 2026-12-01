@@ -4083,7 +4083,10 @@ public class NativeToolkitDialog {
             // 2. Build RemoteMediaModel if http/https
             Object model = null;
             if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
-                String[][] modelPairs = ToolkitMappings.REMOTE_MEDIA_MODEL_PAIRS;
+                List<String[]> modelPairs = ToolkitBindings.pairCandidates(
+                        ToolkitBindings.getRemoteMediaModelClass(),
+                        ToolkitBindings.getRemoteMediaOptionsClass(),
+                        ToolkitMappings.REMOTE_MEDIA_MODEL_PAIRS);
                 for (String[] pair : modelPairs) {
                     try {
                         Class<?> mClass = Class.forName(pair[0]);
@@ -5301,6 +5304,7 @@ public class NativeToolkitDialog {
                                 } else {
                                     // Non-quota items: Zero-Copy streaming directly to MediaStore
                                     final AtomicLong itemStreamBytes = new AtomicLong(0);
+                                    final boolean[] usedThumbnailFallback = {false};
                                     try {
                                         String pubUri = MediaExport.publishStream(activity, baseName, resolvedMime, out -> {
                                             boolean streamed = false;
@@ -5420,8 +5424,8 @@ public class NativeToolkitDialog {
                                                 }
                                             }
 
-                                            // 3c. Fallback to cached bitmap for images only
-                                            if (!streamed && !isVideo) {
+                                            // 3c. Fallback to cached bitmap for images only (never during Safe Offload)
+                                            if (!streamed && !isVideo && !deleteFromCloudAfter) {
                                                 try {
                                                     int accountId = currentAccount != null ? currentAccount.accountId : -1;
                                                     Bitmap bm = fetchThumbSync(activity, item.remoteUrl, accountId);
@@ -5433,6 +5437,7 @@ public class NativeToolkitDialog {
                                                         totalBytesDownloaded.addAndGet(bmBytes.length);
                                                         wp.itemBytes.addAndGet(bmBytes.length);
                                                         itemStreamBytes.addAndGet(bmBytes.length);
+                                                        usedThumbnailFallback[0] = true;
                                                         streamed = true;
                                                     }
                                                 } catch (Throwable ignored) {}
@@ -5447,7 +5452,7 @@ public class NativeToolkitDialog {
                                         // totalBytesDownloaded already updated per-chunk; don't double-add
                                         exportedPaths.add(pubUri);
                                         successCount.incrementAndGet();
-                                        if (deleteFromCloudAfter && writtenBytes > 0 && (item.sizeBytes <= 0 || writtenBytes >= item.sizeBytes * 0.9)) {
+                                        if (deleteFromCloudAfter && !usedThumbnailFallback[0] && writtenBytes > 0 && (item.sizeBytes <= 0 || writtenBytes >= item.sizeBytes * 0.9)) {
                                             itemsToTrash.add(item);
                                         }
                                         itemSucceeded = true;
@@ -5566,12 +5571,16 @@ public class NativeToolkitDialog {
                     }
                 });
 
-                int accountId = currentAccount != null ? currentAccount.accountId : -1;
-                boolean trashSuccess = StorageScanner.executeOnlineTrashTask(activity, accountId, itemsToTrash);
-                if (trashSuccess) {
+                StorageScanner.ActionResult trashResult =
+                        StorageScanner.executeDatabaseAction(activity, currentAccount, "toTrash", itemsToTrash, null);
+                if (trashResult != null && trashResult.success) {
                     trashedCount = itemsToTrash.size();
+                } else {
+                    String err = (trashResult != null && trashResult.message != null)
+                            ? trashResult.message
+                            : "Cloud trash action failed";
+                    Logger.printInfo(() -> "Safe Offload cloud trash failed: " + err);
                 }
-                StorageScanner.executeDatabaseAction(activity, currentAccount, "toTrash", itemsToTrash, null);
             }
 
             final int finalTrashedCount = trashedCount;
@@ -6570,7 +6579,9 @@ public class NativeToolkitDialog {
         if (!sGlideResolved) {
             synchronized (NativeToolkitDialog.class) {
                 if (!sGlideResolved) {
-                    String[] knownGlideClasses = ToolkitMappings.GLIDE_SINGLETON_CLASSES;
+                    List<String> knownGlideClasses = ToolkitBindings.candidates(
+                            ToolkitBindings.getGlideSingletonClass(),
+                            ToolkitMappings.GLIDE_SINGLETON_CLASSES);
                     for (String name : knownGlideClasses) {
                         try {
                             Class<?> clazz = Class.forName(name);
@@ -6604,7 +6615,10 @@ public class NativeToolkitDialog {
             // 1. Try RemoteMediaModel for HTTP/HTTPS
             Object model = null;
             if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
-                String[][] modelPairs = ToolkitMappings.REMOTE_MEDIA_MODEL_PAIRS;
+                List<String[]> modelPairs = ToolkitBindings.pairCandidates(
+                        ToolkitBindings.getRemoteMediaModelClass(),
+                        ToolkitBindings.getRemoteMediaOptionsClass(),
+                        ToolkitMappings.REMOTE_MEDIA_MODEL_PAIRS);
                 for (String[] pair : modelPairs) {
                     try {
                         Class<?> mClass = Class.forName(pair[0]);

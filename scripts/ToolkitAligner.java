@@ -209,7 +209,10 @@ public class ToolkitAligner {
         }
 
         // 3. AddMediaToEnvelopeTask Builder
-        ClassDef addMediaToEnvelopeTask = allClasses.get("Lcom/google/android/apps/photos/envelope/tasks/AddMediaToEnvelopeTask;");
+        ClassDef addMediaToEnvelopeTask = allClasses.get("Lcom/google/android/apps/photos/envelope/addmedia/AddMediaToEnvelopeTask;");
+        if (addMediaToEnvelopeTask == null) {
+            addMediaToEnvelopeTask = allClasses.get("Lcom/google/android/apps/photos/envelope/tasks/AddMediaToEnvelopeTask;");
+        }
         if (addMediaToEnvelopeTask != null) {
             for (Method m : addMediaToEnvelopeTask.getMethods()) {
                 if (m.getName().equals("<init>") && m.getParameters().size() == 1) {
@@ -219,13 +222,40 @@ public class ToolkitAligner {
             }
         }
 
-        // 4. MoveToTrashActionWrapper constructor parameter
+        // 4. MoveToTrashAction (via MoveToTrashActionWrapper.a -> service impl -> static 6-arg r(...))
         ClassDef moveToTrashWrapper = allClasses.get("Lcom/google/android/apps/photos/trash/MoveToTrashActionWrapper;");
         if (moveToTrashWrapper != null) {
+            String svcIface = null;
             for (Method m : moveToTrashWrapper.getMethods()) {
-                if (m.getName().equals("<init>") && m.getParameters().size() >= 2) {
-                    res.moveToTrashActionClass = simpleClassName(m.getParameters().get(1).getType());
-                    break;
+                if (m.getName().equals("a") && m.getParameters().size() == 1 && m.getImplementation() != null) {
+                    for (Instruction inst : m.getImplementation().getInstructions()) {
+                        if (inst instanceof ReferenceInstruction && ((ReferenceInstruction) inst).getReference() instanceof MethodReference) {
+                            MethodReference mr = (MethodReference) ((ReferenceInstruction) inst).getReference();
+                            if (mr.getParameterTypes().size() == 5 && mr.getParameterTypes().get(0).equals("I") &&
+                                mr.getParameterTypes().get(1).equals("Ljava/util/Collection;")) {
+                                svcIface = mr.getDefiningClass();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (svcIface != null) {
+                for (ClassDef cd : classList) {
+                    if (!cd.getInterfaces().contains(svcIface)) continue;
+                    for (Method m : cd.getMethods()) {
+                        if (m.getImplementation() == null) continue;
+                        for (Instruction inst : m.getImplementation().getInstructions()) {
+                            if (inst instanceof ReferenceInstruction && ((ReferenceInstruction) inst).getReference() instanceof MethodReference) {
+                                MethodReference mr = (MethodReference) ((ReferenceInstruction) inst).getReference();
+                                if (mr.getParameterTypes().size() == 6 && mr.getParameterTypes().get(0).equals("I") &&
+                                    mr.getParameterTypes().get(1).equals("Ljava/util/Collection;")) {
+                                    res.moveToTrashActionClass = simpleClassName(mr.getDefiningClass());
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -609,6 +639,33 @@ public class ToolkitAligner {
                                 }
                             }
                         }
+                    }
+                }
+                break;
+            }
+        }
+
+        // 14.5. Archive Optimistic Action & Builder ("com.google.android.apps.photos.archive.actions.archive-state-action")
+        for (ClassDef cd : classList) {
+            boolean isArchiveStateAction = false;
+            for (Method m : cd.getMethods()) {
+                if (!m.getName().equals("i") || !m.getParameters().isEmpty() || m.getImplementation() == null) continue;
+                for (Instruction inst : m.getImplementation().getInstructions()) {
+                    if (inst instanceof ReferenceInstruction && ((ReferenceInstruction) inst).getReference() instanceof StringReference) {
+                        if ("com.google.android.apps.photos.archive.actions.archive-state-action"
+                                .equals(((StringReference) ((ReferenceInstruction) inst).getReference()).getString())) {
+                            isArchiveStateAction = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (isArchiveStateAction) {
+                res.archiveActionClass = simpleClassName(cd.getType());
+                for (Method ctor : cd.getMethods()) {
+                    if (ctor.getName().equals("<init>") && ctor.getParameters().size() == 1) {
+                        res.archiveBuilderClass = simpleClassName(ctor.getParameters().get(0).getType());
+                        break;
                     }
                 }
                 break;

@@ -33,6 +33,7 @@ val phenotypeFlagManagerPatch = bytecodePatch(
     dependsOn(dcimAndBackupControlPatch)
     dependsOn(mediaEngineAndAIFixesPatch)
     dependsOn(spoofFeaturesPatch)
+    dependsOn(toolkitBindingsPatch)
 
     execute {
         SettingsActivityV2OnCreateFingerprint.method.addInstruction(

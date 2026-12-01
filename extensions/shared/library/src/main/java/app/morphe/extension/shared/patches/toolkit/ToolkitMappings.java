@@ -107,13 +107,13 @@ public final class ToolkitMappings {
     public static final String ARCHIVE_SERVICE_METHOD = "a";
     public static final String[] ARCHIVE_SERVICE_CLASSES = {"shd", "scm", "rvd", "rsr", "psu"};
 
-    public static final String ARCHIVE_BUILDER_CLASS = "rsv";
-    public static final String ARCHIVE_ACTION_CLASS = "rsw";
-    public static final String[] ARCHIVE_BUILDER_CLASSES = {"rsv", "psy"};
+    public static final String ARCHIVE_BUILDER_CLASS = "shh";
+    public static final String ARCHIVE_ACTION_CLASS = "shi";
+    public static final String[] ARCHIVE_BUILDER_CLASSES = {"shh", "rsv", "psy"};
 
     // Move to Trash Action
-    public static final String MOVE_TO_TRASH_ACTION_CLASS = "bgqg";
-    public static final String[] MOVE_TO_TRASH_ACTION_CLASSES = {"bgqg", "bmpy", "bglr", "bfsn", "bfjt", "bjir"};
+    public static final String MOVE_TO_TRASH_ACTION_CLASS = "bmpy";
+    public static final String[] MOVE_TO_TRASH_ACTION_CLASSES = {"bmpy", "bglr", "bfsn", "bfjt", "bjir"};
 
     // Glide Singleton (mdm in 7.98)
     // Glide Singleton
