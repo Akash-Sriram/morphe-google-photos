@@ -58,27 +58,18 @@ val customBrandingPatch = resourcePatch(
         required = false,
     )
 
-    val packageModeOption = stringOption(
-        key = "package-mode",
-        default = "default",
+    val packageNameOption = stringOption(
+        key = "package-name",
+        default = "app.morphe.android.apps.photos",
         values = mapOf(
-            "Morphe default" to "default",
-            "Official package" to "official",
-            "Clone variant" to "clone",
-            "Custom package name" to "custom",
+            "Morphe default" to "app.morphe.android.apps.photos",
+            "Official package" to "com.google.android.apps.photos",
+            "Clone variant" to "app.morphe.android.apps.photos.clone",
         ),
-        title = "Package mode",
-        description = "Select package preset. Presets: Default (app.morphe.android.apps.photos), " +
-            "Official (com.google.android.apps.photos), Clone (app.morphe.android.apps.photos.clone). " +
-            "Leave box below empty unless 'Custom' is selected.",
-        required = false,
-    )
-
-    val customPackageNameOption = stringOption(
-        key = "target-package-name",
-        default = "",
-        title = "Custom package name",
-        description = "Optional package name override. Leave empty to use the preset selected above.",
+        title = "Package name",
+        description = "Select a preset or tap the field to type a custom package name. " +
+            "Presets: Morphe default (app.morphe.android.apps.photos), " +
+            "Official (com.google.android.apps.photos), Clone (app.morphe.android.apps.photos.clone).",
         required = false,
     )
 
@@ -91,23 +82,10 @@ val customBrandingPatch = resourcePatch(
     )
 
     execute {
-        val mode = packageModeOption.value ?: "default"
-        val customVal = customPackageNameOption.value?.trim().orEmpty()
-
-        val resolvedPackageName = when (mode) {
-            "official" -> "com.google.android.apps.photos"
-            "clone" -> "app.morphe.android.apps.photos.clone"
-            "custom" -> customVal.ifEmpty { "app.morphe.android.apps.photos" }
-            else -> {
-                // "default": if user explicitly typed a custom package name into the box, honor it;
-                // otherwise use the default Morphe package name.
-                if (customVal.isNotEmpty() && customVal != "app.morphe.android.apps.photos") {
-                    customVal
-                } else {
-                    "app.morphe.android.apps.photos"
-                }
-            }
-        }
+        val resolvedPackageName = packageNameOption.value
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: "app.morphe.android.apps.photos"
 
         require(Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$").matches(resolvedPackageName)) {
             "Invalid package name: \"$resolvedPackageName\". " +
