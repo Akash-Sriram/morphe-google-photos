@@ -18,48 +18,54 @@ import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreMaps() {
-    // 1. Places Map photo grid scroll jump
+    // 1. Places Map photo grid scroll jump (compute parameter registers dynamically)
     PlacesMapScrollJumpFingerprint.methodOrNull?.let { method ->
         val mutableClass = mutableClassDefBy(method.definingClass)
         val mutableMethod = mutableClass.findMutableMethodOf(method)
-        mutableMethod.addInstruction(
-            0,
-            "invoke-static {v2}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollPosition(I)I",
-        )
-        mutableMethod.addInstruction(
-            1,
-            "move-result v2",
-        )
-        mutableMethod.addInstruction(
-            2,
-            "invoke-static {v2, v3}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollOffset(II)I",
-        )
-        mutableMethod.addInstruction(
-            3,
-            "move-result v3",
-        )
+        val impl = method.implementation
+        if (impl != null && impl.registerCount >= 3) {
+            val posReg = impl.registerCount - 2
+            val offReg = impl.registerCount - 1
+            if (posReg < 16 && offReg < 16) {
+                mutableMethod.addInstruction(
+                    0,
+                    "invoke-static {v$posReg}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollPosition(I)I",
+                )
+                mutableMethod.addInstruction(1, "move-result v$posReg")
+                mutableMethod.addInstruction(
+                    2,
+                    "invoke-static {v$posReg, v$offReg}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollOffset(II)I",
+                )
+                mutableMethod.addInstruction(3, "move-result v$offReg")
+            } else {
+                mutableMethod.addInstruction(
+                    0,
+                    "invoke-static/range {v$posReg .. v$posReg}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollPosition(I)I",
+                )
+                mutableMethod.addInstruction(1, "move-result v$posReg")
+                mutableMethod.addInstruction(
+                    2,
+                    "invoke-static/range {v$posReg .. v$offReg}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->adjustScrollOffset(II)I",
+                )
+                mutableMethod.addInstruction(3, "move-result v$offReg")
+            }
+        }
     }
 
-    // 2. Map Explore bottom sheet header photo count
+    // 2. Map Explore bottom sheet header photo count (match external boolean flag + if-nez structurally)
     MapExploreDateRangeFingerprint.methodOrNull?.let { method ->
         val mutableClass = mutableClassDefBy(method.definingClass)
         val mutableMethod = mutableClass.findMutableMethodOf(method)
         val impl = method.implementation
         if (impl != null) {
-            var aPIndex = -1
-            var ifNezIndex = -1
-            impl.instructions.forEachIndexed { idx, instr ->
-                if (aPIndex == -1) {
-                    if (instr is ReferenceInstruction && instr.opcode.name.lowercase().startsWith("iget-boolean")) {
-                        val ref = instr.reference as? FieldReference
-                        if (ref != null && ref.name == "aP") {
-                            aPIndex = idx
-                        }
-                    }
-                } else if (ifNezIndex == -1 && idx == aPIndex + 1 && instr.opcode.name.lowercase().startsWith("if-nez")) {
-                    ifNezIndex = idx
-                }
-            }
+            val insns = impl.instructions.toList()
+            val ifNezIndex = (0 until insns.size - 1).firstOrNull { idx ->
+                val cur = insns[idx]
+                val nxt = insns[idx + 1]
+                cur.opcode == Opcode.IGET_BOOLEAN &&
+                    nxt.opcode == Opcode.IF_NEZ &&
+                    ((cur as? ReferenceInstruction)?.reference as? FieldReference)?.definingClass != method.definingClass
+            }?.plus(1) ?: -1
             if (ifNezIndex != -1) {
                 mutableMethod.replaceInstruction(ifNezIndex, "nop")
             }
@@ -250,7 +256,9 @@ internal fun BytecodePatchContext.applyGmsCoreMaps() {
     bindMap("getBoundMixinPendingField", mixinPendingField)
     bindMap("getBoundMixinMapField", mixinMapFieldRef?.name)
     bindMap("getBoundMixinTintMethod", currentLocationMethodB.name)
+    val mapCameraIdleMethod = MapCameraIdleFingerprint.methodOrNull?.name
     bindMap("getBoundMapSetMyLocationMethod", mapSetMyLocationMethod)
+    bindMap("getBoundMapExploreCameraIdleMethod", mapCameraIdleMethod)
     bindMap("getBoundCameraUpdateFactoryClass", camFactoryClassName)
     bindMap("getBoundCameraUpdateZoomMethod", camFactoryZoomMethod)
 

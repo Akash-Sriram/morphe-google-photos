@@ -2,6 +2,7 @@ package app.morphe.patches.googlephotos.misc.backup
 
 import app.morphe.patcher.Fingerprint
 import app.morphe.util.getReference
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
@@ -110,10 +111,25 @@ internal object InCameraFolderFeatureFingerprint : Fingerprint(
     returnType = "I",
     parameters = emptyList(),
     custom = { method, classDef ->
-        classDef.fields.any { it.name == "a" && it.type == "Z" } &&
-        classDef.fields.any { it.name == "b" && it.type == "Ljava/lang/Integer;" } &&
-        method.name == "a"
-    }
+        if (method.name == "describeContents") {
+            false
+        } else {
+            val instanceFields = classDef.fields.filter { !AccessFlags.STATIC.isSet(it.accessFlags) }
+            instanceFields.size == 2 &&
+                instanceFields.any { it.type == "Z" } &&
+                instanceFields.any { it.type == "Ljava/lang/Integer;" } &&
+                classDef.methods.any {
+                    it.name == "<init>" && it.parameterTypes.toList() == listOf("Ljava/lang/Integer;", "Z")
+                } &&
+                classDef.methods.any {
+                    it.name == "<init>" && it.parameterTypes.toList() == listOf("Landroid/os/Parcel;")
+                } &&
+                method.implementation?.instructions?.any { ins ->
+                    val mr = ins.getReference<MethodReference>()
+                    mr != null && mr.definingClass == "Ljava/lang/Integer;" && mr.name == "intValue"
+                } == true
+        }
+    },
 )
 
 internal fun createItemButtonTextFingerprint(statusInterfaceType: String) = Fingerprint(

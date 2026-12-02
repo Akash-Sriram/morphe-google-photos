@@ -4,16 +4,113 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.returnEarly
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
 import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreBackup() {
+    // 0. Bind AccountHandler / AccountStore / Account symbols into PhotosBackupHelper at patch time
+    var accountStoreImpl: ClassDef? = null
+    classDefForEach { cd ->
+        if (accountStoreImpl != null) return@classDefForEach
+        if (cd.methods.any { m ->
+                m.implementation?.instructions?.any { ins ->
+                    ((ins as? ReferenceInstruction)?.reference as? StringReference)?.string ==
+                        "AccountStore#upgradeAccountCreated"
+                } == true
+            }
+        ) {
+            accountStoreImpl = cd
+        }
+    }
+    accountStoreImpl?.let { storeImpl ->
+        val storeIfaceType = storeImpl.interfaces.firstOrNull()
+        val storeIface = storeIfaceType?.let { classDefByOrNull(it) }
+
+        var accountIfaceType: String? = null
+        var storeGetAccountMethod: String? = null
+        var accountGetStringMethod: String? = null
+        for (m in storeImpl.methods) {
+            if (m.parameterTypes.size == 1 && m.parameterTypes[0] == "I" && m.returnType.startsWith("L")) {
+                val hasNoSuchAccount = m.implementation?.instructions?.any { ins ->
+                    ((ins as? ReferenceInstruction)?.reference as? StringReference)?.string == "No such account: "
+                } == true
+                if (!hasNoSuchAccount) continue
+                val retClass = classDefByOrNull(m.returnType) ?: continue
+                val getStrM = retClass.methods.firstOrNull { rm ->
+                    rm.parameterTypes.size == 1 &&
+                        rm.parameterTypes[0] == "Ljava/lang/String;" &&
+                        rm.returnType == "Ljava/lang/String;"
+                }
+                if (getStrM != null) {
+                    accountIfaceType = m.returnType
+                    storeGetAccountMethod = m.name
+                    accountGetStringMethod = getStrM.name
+                    break
+                }
+            }
+        }
+
+        val storeListMethod = storeIface?.methods?.firstOrNull {
+            it.parameterTypes.isEmpty() && it.returnType == "Ljava/util/List;"
+        }?.name
+
+        val storeIsValidMethod = storeImpl.methods.firstOrNull { m ->
+            m.parameterTypes.size == 1 &&
+                m.parameterTypes[0] == "I" &&
+                m.returnType == "Z" &&
+                m.implementation?.instructions?.any { ins ->
+                    val mr = (ins as? ReferenceInstruction)?.reference as? MethodReference
+                    mr != null && mr.definingClass == "Landroid/util/SparseArray;" && mr.name == "get"
+                } == true
+        }?.name
+
+        var handlerIfaceType: String? = null
+        var handlerGetIdMethod: String? = null
+        if (accountIfaceType != null) {
+            classDefForEach { cd ->
+                if (handlerIfaceType != null) return@classDefForEach
+                if (!AccessFlags.INTERFACE.isSet(cd.accessFlags)) return@classDefForEach
+                val idMethod = cd.methods.firstOrNull { it.parameterTypes.isEmpty() && it.returnType == "I" }
+                val hasBool = cd.methods.any { it.parameterTypes.isEmpty() && it.returnType == "Z" }
+                val hasAccount = cd.methods.any { it.parameterTypes.isEmpty() && it.returnType == accountIfaceType }
+                if (idMethod != null && hasBool && hasAccount) {
+                    handlerIfaceType = cd.type
+                    handlerGetIdMethod = idMethod.name
+                }
+            }
+        }
+
+        val toJavaName: (String) -> String = { desc ->
+            desc.removePrefix("L").removeSuffix(";").replace('/', '.')
+        }
+        val helperClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/backup/PhotosBackupHelper;")
+        fun bindBackup(getter: String, value: String?) {
+            if (!value.isNullOrEmpty()) {
+                helperClass.methods.firstOrNull { it.name == getter }?.returnEarly(value)
+            }
+        }
+        bindBackup("getBoundAccountHandlerClass", handlerIfaceType?.let(toJavaName))
+        bindBackup("getBoundAccountHandlerGetIdMethod", handlerGetIdMethod)
+        bindBackup("getBoundAccountStoreClass", storeIfaceType?.let(toJavaName))
+        bindBackup("getBoundAccountStoreListMethod", storeListMethod)
+        bindBackup("getBoundAccountStoreIsValidMethod", storeIsValidMethod)
+        bindBackup("getBoundAccountStoreGetAccountMethod", storeGetAccountMethod)
+        bindBackup("getBoundAccountGetStringMethod", accountGetStringMethod)
+
+        Logger.getLogger("GmsCoreBackup").info(
+            "Bound PhotosBackupHelper account symbols (handler=$handlerIfaceType#$handlerGetIdMethod, store=$storeIfaceType#list=$storeListMethod,valid=$storeIsValidMethod,get=$storeGetAccountMethod, account=$accountIfaceType#$accountGetStringMethod)",
+        )
+    }
+
     // 1. Backup Settings: Sanitize GMS Core backup settings (uyc) on MicroG/non-certified devices
     GmsCoreBackupAccountSyncFingerprint.methodOrNull?.let { syncMethod ->
         val syncClassDef = classDefBy(syncMethod.definingClass)

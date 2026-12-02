@@ -128,26 +128,9 @@ public class LocalCreationDownloader {
         if (sCurrentMfyMixin != null && sCurrentMfyMixin.get() != null) {
             try {
                 Object mfyMixin = sCurrentMfyMixin.get();
-                for (Field f : mfyMixin.getClass().getDeclaredFields()) {
-                    String typeName = f.getType().getName();
-                    if (typeName.contains("crny") || typeName.contains("StateFlow") || typeName.contains("ctcj") || typeName.contains("ctzv")) {
-                        f.setAccessible(true);
-                        Object flow = f.get(mfyMixin);
-                        if (flow != null) {
-                            Method setVal = null;
-                            try {
-                                setVal = flow.getClass().getMethod("f", Object.class);
-                            } catch (NoSuchMethodException e) {
-                                try {
-                                    setVal = flow.getClass().getMethod("setValue", Object.class);
-                                } catch (NoSuchMethodException ignored) {}
-                            }
-                            if (setVal != null) {
-                                setVal.invoke(flow, new HashMap<>());
-                                SafeLog.i(TAG, "Cleared MFY state flow in clearMfySavedRegistry");
-                            }
-                        }
-                    }
+                Object flow = getStateFlowObject(mfyMixin, getBoundMfyMixinStateFlowField());
+                if (flow != null && writeStateFlow(flow, new HashMap<>())) {
+                    SafeLog.i(TAG, "Cleared MFY state flow in clearMfySavedRegistry");
                 }
             } catch (Throwable t) {
                 SafeLog.w(TAG, "Failed clearing MfyMixin state flow", t);
@@ -162,8 +145,7 @@ public class LocalCreationDownloader {
                     try {
                         updatePresenterSets(pres, null, null, false);
                         updatePresenterStateFlow(pres, null, null, false);
-                        Method lMethod = pres.getClass().getMethod("l", boolean.class);
-                        lMethod.invoke(pres, false);
+                        invokePresenterRefresh(pres);
                     } catch (Throwable ignored) {}
                 });
                 SafeLog.i(TAG, "Cleared presenter saved sets and triggered refresh in clearMfySavedRegistry");
@@ -415,10 +397,7 @@ public class LocalCreationDownloader {
                 MAIN_HANDLER.postDelayed(() -> {
                     if (pres != null) {
                         updateMfyCardTileState(pres, id, true, true);
-                        try {
-                            Method lMethod = pres.getClass().getMethod("l", boolean.class);
-                            lMethod.invoke(pres, false);
-                        } catch (Throwable ignored) {}
+                        invokePresenterRefresh(pres);
                     }
                     updateMfySaveStatus(mfyMixin, id, null);
                 }, 700);
@@ -451,10 +430,7 @@ public class LocalCreationDownloader {
                             MAIN_HANDLER.postDelayed(() -> {
                                 if (pres != null) {
                                     updateMfyCardTileState(pres, id, true, true);
-                                    try {
-                                        Method lMethod = pres.getClass().getMethod("l", boolean.class);
-                                        lMethod.invoke(pres, false);
-                                    } catch (Throwable ignored) {}
+                                    invokePresenterRefresh(pres);
                                 }
                                 updateMfySaveStatus(mfyMixin, id, null);
                             }, 700);
@@ -476,12 +452,101 @@ public class LocalCreationDownloader {
         }
     }
 
-    // Patch-time bound MFY status symbols (rewritten by DCIMAndBackupControlPatch via returnEarly)
+    // Patch-time bound MFY & MediaUriProvider symbols (rewritten by DCIMAndBackupControlPatch via returnEarly)
     private static String getBoundStatusInterfaceClass() { return ""; }
     private static String getBoundSavedStatusClass() { return ""; }
     private static String getBoundSavedStatusField() { return "a"; }
     private static String getBoundSavingStatusClass() { return ""; }
     private static String getBoundSavingStatusField() { return "a"; }
+    private static String getBoundTileStatusField() { return "f"; }
+    private static String getBoundTileCtorFields() { return ""; }
+    private static String getBoundStateWrapperCtorFields() { return ""; }
+    private static String getBoundMfyMixinStateFlowField() { return "b"; }
+    private static String getBoundMfyMixinPendingMapField() { return "d"; }
+    private static String getBoundStateFlowGetMethod() { return "e"; }
+    private static String getBoundStateFlowSetMethod() { return "f"; }
+    private static String getBoundPresenterStateFlowField() { return "m"; }
+    private static String getBoundPresenterRefreshMethod() { return "l"; }
+    private static String getBoundPresenterPendingSetField() { return "E"; }
+    private static String getBoundPresenterSavedSetField() { return "j"; }
+    private static String getBoundPresenterMediaMapField() { return "k"; }
+    private static String getBoundMediaUriProviderClass() { return ""; }
+    private static String getBoundQualityEnumClass() { return ""; }
+    private static String getBoundQualityOriginalField() { return "d"; }
+
+    private static boolean isStateFlowObject(Object val) {
+        if (val == null) return false;
+        Class<?> cls = val.getClass();
+        String getName = getBoundStateFlowGetMethod();
+        String setName = getBoundStateFlowSetMethod();
+        try {
+            cls.getMethod(getName);
+            cls.getMethod(setName, Object.class);
+            return true;
+        } catch (NoSuchMethodException ignored) {}
+        try {
+            cls.getMethod("getValue");
+            cls.getMethod("setValue", Object.class);
+            return true;
+        } catch (NoSuchMethodException ignored) {}
+        return false;
+    }
+
+    private static Object getStateFlowObject(Object owner, String boundFieldName) {
+        if (owner == null) return null;
+        if (boundFieldName != null && !boundFieldName.isEmpty()) {
+            try {
+                Field f = owner.getClass().getDeclaredField(boundFieldName);
+                f.setAccessible(true);
+                Object v = f.get(owner);
+                if (v != null) return v;
+            } catch (Throwable ignored) {}
+        }
+        for (Field f : owner.getClass().getDeclaredFields()) {
+            try {
+                f.setAccessible(true);
+                Object v = f.get(owner);
+                if (isStateFlowObject(v)) return v;
+            } catch (Throwable ignored) {}
+        }
+        return null;
+    }
+
+    private static Object readStateFlow(Object flow) {
+        if (flow == null) return null;
+        try {
+            Method m = flow.getClass().getMethod(getBoundStateFlowGetMethod());
+            return m.invoke(flow);
+        } catch (Throwable ignored) {}
+        try {
+            Method m = flow.getClass().getMethod("getValue");
+            return m.invoke(flow);
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean writeStateFlow(Object flow, Object value) {
+        if (flow == null) return false;
+        try {
+            Method m = flow.getClass().getMethod(getBoundStateFlowSetMethod(), Object.class);
+            m.invoke(flow, value);
+            return true;
+        } catch (Throwable ignored) {}
+        try {
+            Method m = flow.getClass().getMethod("setValue", Object.class);
+            m.invoke(flow, value);
+            return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static void invokePresenterRefresh(Object presenter) {
+        if (presenter == null) return;
+        try {
+            Method m = presenter.getClass().getMethod(getBoundPresenterRefreshMethod(), boolean.class);
+            m.invoke(presenter, false);
+        } catch (Throwable ignored) {}
+    }
 
     private static volatile boolean sStatusInterfaceResolved = false;
     private static Class<?> sCachedStatusInterface = null;
@@ -566,33 +631,27 @@ public class LocalCreationDownloader {
         if (originalTile == null) return null;
         try {
             Class<?> snaClass = originalTile.getClass();
-            Field aField = snaClass.getDeclaredField("a");
-            Field bField = snaClass.getDeclaredField("b");
-            Field cField = snaClass.getDeclaredField("c");
-            Field hField = snaClass.getDeclaredField("h");
-            Field dField = snaClass.getDeclaredField("d");
-            Field eField = snaClass.getDeclaredField("e");
-            Field gField = snaClass.getDeclaredField("g");
-            aField.setAccessible(true);
-            bField.setAccessible(true);
-            cField.setAccessible(true);
-            hField.setAccessible(true);
-            dField.setAccessible(true);
-            eField.setAccessible(true);
-            gField.setAccessible(true);
-
-            Object aVal = aField.get(originalTile);
-            Object bVal = bField.get(originalTile);
-            Object cVal = cField.get(originalTile);
-            Object hVal = hField.get(originalTile);
-            Object dVal = dField.get(originalTile);
-            Object eVal = eField.get(originalTile);
-            Object gVal = gField.get(originalTile);
+            String boundOrder = getBoundTileCtorFields();
+            String[] fieldNames = (boundOrder != null && !boundOrder.isEmpty())
+                    ? boundOrder.split(",")
+                    : new String[]{"a", "b", "c", "h", "d", "e", "f", "g"};
+            String statusField = getBoundTileStatusField();
+            Object[] args = new Object[fieldNames.length];
+            for (int i = 0; i < fieldNames.length; i++) {
+                String fn = fieldNames[i];
+                if (fn.equals(statusField)) {
+                    args[i] = newStatus;
+                } else {
+                    Field f = snaClass.getDeclaredField(fn);
+                    f.setAccessible(true);
+                    args[i] = f.get(originalTile);
+                }
+            }
 
             for (Constructor<?> ctor : snaClass.getConstructors()) {
-                if (ctor.getParameterTypes().length == 8) {
+                if (ctor.getParameterTypes().length == args.length) {
                     ctor.setAccessible(true);
-                    return ctor.newInstance(aVal, bVal, cVal, hVal, dVal, eVal, newStatus, gVal);
+                    return ctor.newInstance(args);
                 }
             }
         } catch (Throwable t) {
@@ -605,21 +664,25 @@ public class LocalCreationDownloader {
         if (originalSny == null) return null;
         try {
             Class<?> snyClass = originalSny.getClass();
-            Field dField = snyClass.getDeclaredField("d");
-            Field bField = snyClass.getDeclaredField("b");
-            Field cField = snyClass.getDeclaredField("c");
-            dField.setAccessible(true);
-            bField.setAccessible(true);
-            cField.setAccessible(true);
-
-            int dVal = dField.getInt(originalSny);
-            Object bVal = bField.get(originalSny);
-            Object cVal = cField.get(originalSny);
+            String boundOrder = getBoundStateWrapperCtorFields();
+            String[] fieldNames = (boundOrder != null && !boundOrder.isEmpty())
+                    ? boundOrder.split(",")
+                    : new String[]{"d", "a", "b", "c"};
+            Object[] args = new Object[fieldNames.length];
+            for (int i = 0; i < fieldNames.length; i++) {
+                Field f = snyClass.getDeclaredField(fieldNames[i]);
+                f.setAccessible(true);
+                if (List.class.isAssignableFrom(f.getType())) {
+                    args[i] = newTiles;
+                } else {
+                    args[i] = f.get(originalSny);
+                }
+            }
 
             for (Constructor<?> ctor : snyClass.getConstructors()) {
-                if (ctor.getParameterTypes().length == 4) {
+                if (ctor.getParameterTypes().length == args.length) {
                     ctor.setAccessible(true);
-                    return ctor.newInstance(dVal, newTiles, bVal, cVal);
+                    return ctor.newInstance(args);
                 }
             }
         } catch (Throwable t) {
@@ -631,35 +694,10 @@ public class LocalCreationDownloader {
     public static void updateMfyCardTileState(Object presenter, String cardId, Boolean saved, boolean remove) {
         if (presenter == null || cardId == null) return;
         try {
-            Field mField = null;
-            try {
-                mField = presenter.getClass().getDeclaredField("m");
-            } catch (Throwable ignored) {}
-            if (mField == null) {
-                for (Field f : presenter.getClass().getDeclaredFields()) {
-                    String tName = f.getType().getName();
-                    if (tName.contains("culm") || tName.contains("StateFlow")) {
-                        mField = f;
-                        break;
-                    }
-                }
-            }
-            if (mField == null) return;
-            mField.setAccessible(true);
-            Object flow = mField.get(presenter);
+            Object flow = getStateFlowObject(presenter, getBoundPresenterStateFlowField());
             if (flow == null) return;
 
-            Method getVal = null;
-            try {
-                getVal = flow.getClass().getMethod("e");
-            } catch (NoSuchMethodException e) {
-                try {
-                    getVal = flow.getClass().getMethod("getValue");
-                } catch (NoSuchMethodException ignored) {}
-            }
-            if (getVal == null) return;
-
-            Object curSny = getVal.invoke(flow);
+            Object curSny = readStateFlow(flow);
             if (curSny == null) return;
 
             Field aField = null;
@@ -701,19 +739,8 @@ public class LocalCreationDownloader {
 
             if (found) {
                 Object newSny = createUpdatedSny(curSny, newTiles);
-                if (newSny != null) {
-                    Method setVal = null;
-                    try {
-                        setVal = flow.getClass().getMethod("f", Object.class);
-                    } catch (NoSuchMethodException e) {
-                        try {
-                            setVal = flow.getClass().getMethod("setValue", Object.class);
-                        } catch (NoSuchMethodException ignored) {}
-                    }
-                    if (setVal != null) {
-                        setVal.invoke(flow, newSny);
-                        SafeLog.i(TAG, "updateMfyCardTileState: Successfully updated sny in StateFlow for " + cardId + " (saved=" + saved + ", remove=" + remove + ", newSize=" + newTiles.size() + ")");
-                    }
+                if (newSny != null && writeStateFlow(flow, newSny)) {
+                    SafeLog.i(TAG, "updateMfyCardTileState: Successfully updated sny in StateFlow for " + cardId + " (saved=" + saved + ", remove=" + remove + ", newSize=" + newTiles.size() + ")");
                 }
             }
         } catch (Throwable t) {
@@ -731,85 +758,42 @@ public class LocalCreationDownloader {
             Map<String, ?> all = prefs.getAll();
             if (all == null || all.isEmpty()) return;
 
-            Field bField = null;
-            try {
-                bField = mfyMixin.getClass().getDeclaredField("b");
-            } catch (Throwable ignored) {}
-            if (bField == null) {
-                for (Field f : mfyMixin.getClass().getDeclaredFields()) {
-                    String typeName = f.getType().getName();
-                    if (typeName.contains("crny") || typeName.contains("StateFlow") || typeName.contains("ctcj") || typeName.contains("ctzv")) {
-                        bField = f;
-                        break;
+            Object flow = getStateFlowObject(mfyMixin, getBoundMfyMixinStateFlowField());
+            if (flow != null) {
+                Object cur = readStateFlow(flow);
+                Map<Object, Object> newMap = (cur instanceof Map) ? new HashMap<>((Map<?, ?>) cur) : new HashMap<>();
+                // Purge any corrupted or non-status objects from map
+                ClassLoader cl = LocalCreationDownloader.class.getClassLoader();
+                Class<?> statusInterface = getStatusInterface(cl);
+                Iterator<Map.Entry<Object, Object>> it = newMap.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry<Object, Object> entry = it.next();
+                    Object val = entry.getValue();
+                    if (val == null || !(val instanceof android.os.Parcelable)) {
+                        it.remove();
+                        continue;
+                    }
+                    if (statusInterface != null && !statusInterface.isInstance(val)) {
+                        it.remove();
                     }
                 }
-            }
 
-            if (bField != null) {
-                bField.setAccessible(true);
-                Object flow = bField.get(mfyMixin);
-                if (flow != null) {
-                    Method getVal = null;
-                    try {
-                        getVal = flow.getClass().getMethod("e");
-                    } catch (NoSuchMethodException e) {
-                        try {
-                            getVal = flow.getClass().getMethod("getValue");
-                        } catch (NoSuchMethodException ignored) {}
+                Object savedObj = resolveStatusObject(true);
+
+                if (savedObj instanceof android.os.Parcelable) {
+                    boolean changed = false;
+                    for (String k : all.keySet()) {
+                        if (k.startsWith("card_")) {
+                            newMap.put(k.substring(5), savedObj);
+                            changed = true;
+                        } else if (k.startsWith("itm:")) {
+                            newMap.put(k, savedObj);
+                            changed = true;
+                        }
                     }
-                    if (getVal != null) {
-                        Object cur = getVal.invoke(flow);
-                        Map<Object, Object> newMap = (cur instanceof Map) ? new HashMap<>((Map<?, ?>) cur) : new HashMap<>();
-                        // Purge any corrupted or non-status objects from map
-                        ClassLoader cl = LocalCreationDownloader.class.getClassLoader();
-                        Class<?> statusInterface = getStatusInterface(cl);
-                        Iterator<Map.Entry<Object, Object>> it = newMap.entrySet().iterator();
-                        while (it.hasNext()) {
-                            Map.Entry<Object, Object> entry = it.next();
-                            Object val = entry.getValue();
-                            if (val == null || !(val instanceof android.os.Parcelable)) {
-                                it.remove();
-                                continue;
-                            }
-                            if (statusInterface != null && !statusInterface.isInstance(val)) {
-                                it.remove();
-                                continue;
-                            }
-                            String valCls = val.getClass().getName();
-                            if (valCls.equals("qlq") || valCls.equals("qlp") || valCls.equals("qoe") || valCls.equals("qod") || valCls.equals("qoc")) {
-                                it.remove();
-                            }
-                        }
 
-                        Object savedObj = resolveStatusObject(true);
-
-                        if (savedObj instanceof android.os.Parcelable) {
-                            boolean changed = false;
-                            for (String k : all.keySet()) {
-                                if (k.startsWith("card_")) {
-                                    newMap.put(k.substring(5), savedObj);
-                                    changed = true;
-                                } else if (k.startsWith("itm:")) {
-                                    newMap.put(k, savedObj);
-                                    changed = true;
-                                }
-                            }
-
-                            if (changed) {
-                                Method setVal = null;
-                                try {
-                                    setVal = flow.getClass().getMethod("f", Object.class);
-                                } catch (NoSuchMethodException e) {
-                                    try {
-                                        setVal = flow.getClass().getMethod("setValue", Object.class);
-                                    } catch (NoSuchMethodException ignored) {}
-                                }
-                                if (setVal != null) {
-                                    setVal.invoke(flow, newMap);
-                                    SafeLog.d(TAG, "Pre-populated MFY state flow with saved creations in onMfyMixinBound");
-                                }
-                            }
-                        }
+                    if (changed && writeStateFlow(flow, newMap)) {
+                        SafeLog.d(TAG, "Pre-populated MFY state flow with saved creations in onMfyMixinBound");
                     }
                 }
             }
@@ -821,88 +805,47 @@ public class LocalCreationDownloader {
     private static void updateMfySaveStatus(Object mfyMixin, String id, Boolean saved) {
         if (mfyMixin == null || id == null) return;
         try {
-            Field bField = null;
-            try {
-                bField = mfyMixin.getClass().getDeclaredField("b");
-            } catch (Throwable ignored) {}
-            if (bField == null) {
-                for (Field f : mfyMixin.getClass().getDeclaredFields()) {
-                    String typeName = f.getType().getName();
-                    if (typeName.contains("crny") || typeName.contains("StateFlow") || typeName.contains("ctcj") || typeName.contains("ctzv")) {
-                        bField = f;
-                        break;
+            Object flow = getStateFlowObject(mfyMixin, getBoundMfyMixinStateFlowField());
+            if (flow != null) {
+                Object cur = readStateFlow(flow);
+                Map<Object, Object> newMap = (cur instanceof Map) ? new HashMap<>((Map<?, ?>) cur) : new HashMap<>();
+                // Purge any corrupted or non-status objects from map
+                ClassLoader cl = LocalCreationDownloader.class.getClassLoader();
+                Class<?> statusInterface = getStatusInterface(cl);
+                Iterator<Map.Entry<Object, Object>> it = newMap.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry<Object, Object> entry = it.next();
+                    Object val = entry.getValue();
+                    if (val == null || !(val instanceof android.os.Parcelable)) {
+                        it.remove();
+                        continue;
                     }
+                    if (statusInterface != null && !statusInterface.isInstance(val)) {
+                        it.remove();
+                    }
+                }
+
+                if (saved == null) {
+                    newMap.remove(id);
+                } else {
+                    Object statusObj = resolveStatusObject(saved.booleanValue());
+                    if (statusObj instanceof android.os.Parcelable) {
+                        newMap.put(id, statusObj);
+                    }
+                }
+
+                if (writeStateFlow(flow, newMap)) {
+                    SafeLog.i(TAG, "Updated MFY state flow for ID " + id + " to " + (saved == null ? "REMOVED" : (saved ? "SAVED" : "SAVING")));
                 }
             }
 
-            if (bField != null) {
-                bField.setAccessible(true);
-                Object flow = bField.get(mfyMixin);
-                if (flow != null) {
-                    Method getVal = null;
-                    try {
-                        getVal = flow.getClass().getMethod("e");
-                    } catch (NoSuchMethodException e) {
-                        try {
-                            getVal = flow.getClass().getMethod("getValue");
-                        } catch (NoSuchMethodException ignored) {}
-                    }
-                    if (getVal != null) {
-                        Object cur = getVal.invoke(flow);
-                        Map<Object, Object> newMap = (cur instanceof Map) ? new HashMap<>((Map<?, ?>) cur) : new HashMap<>();
-                        // Purge any corrupted or non-status objects from map
-                        ClassLoader cl = LocalCreationDownloader.class.getClassLoader();
-                        Class<?> statusInterface = getStatusInterface(cl);
-                        Iterator<Map.Entry<Object, Object>> it = newMap.entrySet().iterator();
-                        while (it.hasNext()) {
-                            Map.Entry<Object, Object> entry = it.next();
-                            Object val = entry.getValue();
-                            if (val == null || !(val instanceof android.os.Parcelable)) {
-                                it.remove();
-                                continue;
-                            }
-                            if (statusInterface != null && !statusInterface.isInstance(val)) {
-                                it.remove();
-                                continue;
-                            }
-                            String valCls = val.getClass().getName();
-                            if (valCls.equals("qlq") || valCls.equals("qlp") || valCls.equals("qoe") || valCls.equals("qod") || valCls.equals("qoc")) {
-                                it.remove();
-                            }
-                        }
-
-                        if (saved == null) {
-                            newMap.remove(id);
-                        } else {
-                            Object statusObj = resolveStatusObject(saved.booleanValue());
-                            if (statusObj instanceof android.os.Parcelable) {
-                                newMap.put(id, statusObj);
-                            }
-                        }
-
-                        Method setVal = null;
-                        try {
-                            setVal = flow.getClass().getMethod("f", Object.class);
-                        } catch (NoSuchMethodException e) {
-                            try {
-                                setVal = flow.getClass().getMethod("setValue", Object.class);
-                            } catch (NoSuchMethodException ignored) {}
-                        }
-                        if (setVal != null) {
-                            setVal.invoke(flow, newMap);
-                            SafeLog.i(TAG, "Updated MFY state flow for ID " + id + " to " + (saved == null ? "REMOVED" : (saved ? "SAVED" : "SAVING")));
-                        }
-                    }
-                }
-            }
-
-            // Remove from pending creations map d
+            // Remove from pending creations map
             try {
-                Field dField = mfyMixin.getClass().getDeclaredField("d");
-                dField.setAccessible(true);
-                Map<?, ?> dMap = (Map<?, ?>) dField.get(mfyMixin);
-                if (dMap != null) {
-                    dMap.remove(id);
+                Field pendingField = mfyMixin.getClass().getDeclaredField(getBoundMfyMixinPendingMapField());
+                pendingField.setAccessible(true);
+                Map<?, ?> pendingMap = (Map<?, ?>) pendingField.get(mfyMixin);
+                if (pendingMap != null) {
+                    pendingMap.remove(id);
                 }
             } catch (Throwable ignored) {}
         } catch (Throwable t) {
@@ -1017,8 +960,8 @@ public class LocalCreationDownloader {
                 if (setObj == null) continue;
 
                 String name = f.getName();
-                boolean isE = "E".equals(name);
-                boolean isJ = "j".equals(name);
+                boolean isE = getBoundPresenterPendingSetField().equals(name);
+                boolean isJ = getBoundPresenterSavedSetField().equals(name);
 
                 if (!isE && !isJ && !Set.class.isAssignableFrom(f.getType()) && !f.getType().getName().contains("KeySetView")) {
                     continue;
@@ -1095,86 +1038,57 @@ public class LocalCreationDownloader {
         if (presenter == null) return;
         try {
             Object statusObj = resolveStatusObject(saved);
-            for (Field f : presenter.getClass().getDeclaredFields()) {
-                try {
-                    f.setAccessible(true);
-                    Object val = f.get(presenter);
-                    if (val != null) {
-                        String typeName = val.getClass().getName();
-                        if (typeName.contains("StateFlow") || typeName.contains("ctcj") || typeName.contains("crny")) {
-                            Method eMethod = null;
-                            try {
-                                eMethod = val.getClass().getMethod("e");
-                            } catch (NoSuchMethodException e) {
-                                try {
-                                    eMethod = val.getClass().getMethod("getValue");
-                                } catch (NoSuchMethodException ignored) {}
+            Object flow = getStateFlowObject(presenter, getBoundPresenterStateFlowField());
+            if (flow != null) {
+                Object qln = readStateFlow(flow);
+                if (qln != null) {
+                    Field aField = null;
+                    for (Field qf : qln.getClass().getDeclaredFields()) {
+                        if (List.class.isAssignableFrom(qf.getType())) {
+                            aField = qf;
+                            break;
+                        }
+                    }
+                    if (aField != null) {
+                        aField.setAccessible(true);
+                        List<?> list = (List<?>) aField.get(qln);
+                        if (list != null) {
+                            boolean changed = false;
+                            List<Object> newList = new ArrayList<>();
+                            for (Object card : list) {
+                                if (card != null) {
+                                    boolean match = false;
+                                    if (cardId == null && wsf == null && !saved) {
+                                        match = true;
+                                    } else {
+                                        for (Field cf : card.getClass().getDeclaredFields()) {
+                                            cf.setAccessible(true);
+                                            Object cv = cf.get(card);
+                                            if (wsf != null && wsf.equals(cv)) match = true;
+                                            if (cardId != null && cardId.equals(cv)) match = true;
+                                        }
+                                    }
+                                    if (match) {
+                                        for (Field cf : card.getClass().getDeclaredFields()) {
+                                            if (statusObj != null && cf.getType().isInstance(statusObj)) {
+                                                cf.setAccessible(true);
+                                                cf.set(card, statusObj);
+                                                changed = true;
+                                            }
+                                        }
+                                    }
+                                    newList.add(card);
+                                }
                             }
-                            if (eMethod != null) {
-                                Object qln = eMethod.invoke(val);
-                                if (qln != null) {
-                                    Field aField = null;
-                                    for (Field qf : qln.getClass().getDeclaredFields()) {
-                                        if (List.class.isAssignableFrom(qf.getType())) {
-                                            aField = qf;
-                                            break;
-                                        }
-                                    }
-                                    if (aField != null) {
-                                        aField.setAccessible(true);
-                                        List<?> list = (List<?>) aField.get(qln);
-                                        if (list != null) {
-                                            boolean changed = false;
-                                            List<Object> newList = new ArrayList<>();
-                                            for (Object card : list) {
-                                                if (card != null) {
-                                                    boolean match = false;
-                                                    if (cardId == null && wsf == null && !saved) {
-                                                        match = true;
-                                                    } else {
-                                                        for (Field cf : card.getClass().getDeclaredFields()) {
-                                                            cf.setAccessible(true);
-                                                            Object cv = cf.get(card);
-                                                            if (wsf != null && wsf.equals(cv)) match = true;
-                                                            if (cardId != null && cardId.equals(cv)) match = true;
-                                                        }
-                                                    }
-                                                    if (match) {
-                                                        for (Field cf : card.getClass().getDeclaredFields()) {
-                                                            String cft = cf.getType().getName();
-                                                            if (cft.startsWith("Lqlr") || cft.equals("qlr") ||
-                                                                (statusObj != null && cf.getType().isInstance(statusObj))) {
-                                                                cf.setAccessible(true);
-                                                                cf.set(card, statusObj);
-                                                                changed = true;
-                                                            }
-                                                        }
-                                                    }
-                                                    newList.add(card);
-                                                }
-                                            }
-                                            if (changed) {
-                                                Method fMethod = null;
-                                                try {
-                                                    fMethod = val.getClass().getMethod("f", Object.class);
-                                                } catch (NoSuchMethodException e) {
-                                                    try {
-                                                        fMethod = val.getClass().getMethod("setValue", Object.class);
-                                                    } catch (NoSuchMethodException ignored) {}
-                                                }
-                                                if (fMethod != null) {
-                                                    aField.set(qln, newList);
-                                                    fMethod.invoke(val, qln);
-                                                    SafeLog.i(TAG, "Updated hero card in StateFlow to " + (saved ? "SAVED" : "SAVING"));
-                                                }
-                                            }
-                                        }
-                                    }
+                            if (changed) {
+                                aField.set(qln, newList);
+                                if (writeStateFlow(flow, qln)) {
+                                    SafeLog.i(TAG, "Updated hero card in StateFlow to " + (saved ? "SAVED" : "SAVING"));
                                 }
                             }
                         }
                     }
-                } catch (Throwable ignored) {}
+                }
             }
         } catch (Throwable t) {
             SafeLog.w(TAG, "Error updating presenter StateFlow", t);
@@ -1194,16 +1108,16 @@ public class LocalCreationDownloader {
             Object mediaItem = sWsfMediaMap.get(wsf);
             String targetCardId = sWsfCardMap.get(wsf);
 
-            // 1. If mediaItem not in map, check presenter.k (ConcurrentHashMap<ysk, bypn>)
+            // 1. If mediaItem not in map, check presenter's bound ConcurrentHashMap field
             if (mediaItem == null) {
                 try {
-                    Field kField = presenter.getClass().getDeclaredField("k");
+                    Field kField = presenter.getClass().getDeclaredField(getBoundPresenterMediaMapField());
                     kField.setAccessible(true);
                     Map<?, ?> kMap = (Map<?, ?>) kField.get(presenter);
                     if (kMap != null) {
                         Object bypn = kMap.get(wsf);
                         if (bypn != null) {
-                            SafeLog.d(TAG, "Resolved bypn from presenter.k: " + bypn);
+                            SafeLog.d(TAG, "Resolved mediaItem from presenter map: " + bypn);
                             mediaItem = bypn;
                         }
                     }
@@ -1229,60 +1143,42 @@ public class LocalCreationDownloader {
 
             // 3. Fallback: inspect StateFlow in presenter
             if (targetCardId == null || mediaItem == null) {
-                for (Field f : presenter.getClass().getDeclaredFields()) {
-                    try {
-                        f.setAccessible(true);
-                        Object val = f.get(presenter);
-                        if (val != null) {
-                            String typeName = val.getClass().getName();
-                            if (typeName.contains("StateFlow") || typeName.contains("ctcj") || typeName.contains("crny") || typeName.contains("ctzv")) {
-                                Method eMethod = null;
-                                try {
-                                    eMethod = val.getClass().getMethod("e");
-                                } catch (NoSuchMethodException e) {
-                                    try {
-                                        eMethod = val.getClass().getMethod("getValue");
-                                    } catch (NoSuchMethodException ignored) {}
-                                }
-                                if (eMethod != null) {
-                                    Object qln = eMethod.invoke(val);
-                                    if (qln != null) {
-                                        for (Field qf : qln.getClass().getDeclaredFields()) {
-                                            if (List.class.isAssignableFrom(qf.getType())) {
-                                                qf.setAccessible(true);
-                                                List<?> list = (List<?>) qf.get(qln);
-                                                if (list != null) {
-                                                    for (Object card : list) {
-                                                        if (card != null) {
-                                                            boolean matches = false;
-                                                            String cardId = null;
-                                                            for (Field cf : card.getClass().getDeclaredFields()) {
-                                                                cf.setAccessible(true);
-                                                                Object cv = cf.get(card);
-                                                                if (wsf.equals(cv)) {
-                                                                    matches = true;
-                                                                } else if (cv instanceof String && ((String) cv).startsWith("itm:")) {
-                                                                    cardId = (String) cv;
-                                                                }
-                                                            }
-                                                            if (matches && cardId != null) {
-                                                                targetCardId = cardId;
-                                                                if (mediaItem == null) {
-                                                                    mediaItem = sCardMediaMap.get(cardId);
-                                                                }
-                                                                SafeLog.i(TAG, "Hero card " + cardId + " resolved from presenter StateFlow");
-                                                            }
-                                                        }
-                                                    }
+                try {
+                    Object flow = getStateFlowObject(presenter, getBoundPresenterStateFlowField());
+                    Object qln = readStateFlow(flow);
+                    if (qln != null) {
+                        for (Field qf : qln.getClass().getDeclaredFields()) {
+                            if (List.class.isAssignableFrom(qf.getType())) {
+                                qf.setAccessible(true);
+                                List<?> list = (List<?>) qf.get(qln);
+                                if (list != null) {
+                                    for (Object card : list) {
+                                        if (card != null) {
+                                            boolean matches = false;
+                                            String cardId = null;
+                                            for (Field cf : card.getClass().getDeclaredFields()) {
+                                                cf.setAccessible(true);
+                                                Object cv = cf.get(card);
+                                                if (wsf.equals(cv)) {
+                                                    matches = true;
+                                                } else if (cv instanceof String && ((String) cv).startsWith("itm:")) {
+                                                    cardId = (String) cv;
                                                 }
+                                            }
+                                            if (matches && cardId != null) {
+                                                targetCardId = cardId;
+                                                if (mediaItem == null) {
+                                                    mediaItem = sCardMediaMap.get(cardId);
+                                                }
+                                                SafeLog.i(TAG, "Hero card " + cardId + " resolved from presenter StateFlow");
                                             }
                                         }
                                     }
                                 }
                             }
                         }
-                    } catch (Throwable ignored) {}
-                }
+                    }
+                } catch (Throwable ignored) {}
             }
 
             if (mediaItem == null && targetCardId != null) {
@@ -1330,11 +1226,8 @@ public class LocalCreationDownloader {
                             if (sCurrentMfyMixin != null && sCurrentMfyMixin.get() != null && finalCardId != null) {
                                 updateMfySaveStatus(sCurrentMfyMixin.get(), finalCardId, true);
                             }
-                            // Trigger presenter refresh if it has method l(boolean)
-                            try {
-                                Method lMethod = presenter.getClass().getMethod("l", boolean.class);
-                                lMethod.invoke(presenter, false);
-                            } catch (Throwable ignored) {}
+                            // Trigger presenter refresh
+                            invokePresenterRefresh(presenter);
                             Toast.makeText(appContext, "Saved creation to Google Photos", Toast.LENGTH_SHORT).show();
                             SafeLog.i(TAG, "Successfully exported hero card creation to Pictures/Google Photos and updated UI to Saved.");
                         } else {
@@ -2308,12 +2201,22 @@ public class LocalCreationDownloader {
             try {
                 Class<?> qClass = Class.forName(qClassName);
                 Object origVal = null;
-                try {
-                    origVal = qClass.getField("d").get(null);
-                } catch (Throwable ignored) {
+                String origField = getBoundQualityOriginalField();
+                if (origField != null && !origField.isEmpty()) {
                     try {
-                        origVal = qClass.getField("c").get(null);
-                    } catch (Throwable ignored2) {}
+                        origVal = qClass.getField(origField).get(null);
+                    } catch (Throwable ignored) {}
+                }
+                if (origVal == null && qClass.isEnum()) {
+                    Object[] constants = qClass.getEnumConstants();
+                    if (constants != null) {
+                        for (Object c : constants) {
+                            if (c != null && "ORIGINAL".equals(c.toString())) {
+                                origVal = c;
+                                break;
+                            }
+                        }
+                    }
                 }
                 if (origVal != null) {
                     for (Method pm : provider.getClass().getMethods()) {
@@ -2333,13 +2236,15 @@ public class LocalCreationDownloader {
     }
 
     private static Uri resolveMediaUri(Context context, Object mediaItem) {
-        // Attempt 1: Photos DI Binder (patch-time bound ServiceLocator first) with MediaUriProvider
+        // Attempt 1: Photos DI Binder (patch-time bound ServiceLocator + MediaUriProvider + QualityEnum)
         List<String> binderClasses = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
-                app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
-                "cdhf", "cdgr", "cbar", "bzoq", "bzeq", "ahug");
+                app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass());
         String boundLocatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
-        String[] providerClasses = {"woq", "wor", "wma", "wmb", "wiy", "wiz"};
-        String[] qualityClasses = {"wop", "wlz", "wiw"};
+        List<String> providerClasses = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                getBoundMediaUriProviderClass());
+        List<String> qualityClassList = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                getBoundQualityEnumClass());
+        String[] qualityClasses = qualityClassList.toArray(new String[0]);
 
         for (String binderName : binderClasses) {
             try {
@@ -2828,16 +2733,14 @@ public class LocalCreationDownloader {
         Class<?> statusInterface = getStatusInterface(cl);
         if (candidate instanceof android.os.Parcelable) {
             if (statusInterface == null || statusInterface.isInstance(candidate)) {
-                String clsName = candidate.getClass().getName();
-                if (!clsName.equals("qlq") && !clsName.equals("qlp") && !clsName.equals("qoe") && !clsName.equals("qod") && !clsName.equals("qoc")) {
-                    return candidate;
-                }
+                return candidate;
             }
         }
         if (skm != null) {
             try {
+                String statusField = getBoundTileStatusField();
                 for (Field f : skm.getClass().getDeclaredFields()) {
-                    if (f.getName().equals("f") || android.os.Parcelable.class.isAssignableFrom(f.getType())) {
+                    if (f.getName().equals(statusField) || android.os.Parcelable.class.isAssignableFrom(f.getType())) {
                         f.setAccessible(true);
                         Object original = f.get(skm);
                         if (original instanceof android.os.Parcelable) {

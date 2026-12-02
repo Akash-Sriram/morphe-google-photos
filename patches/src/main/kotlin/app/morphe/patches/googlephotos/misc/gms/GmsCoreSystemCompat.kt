@@ -15,6 +15,8 @@ import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
+import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreSystemCompat() {
     // 1. Fast metadata scan: Google Play Services availability & signature check hooks
@@ -52,7 +54,14 @@ internal fun BytecodePatchContext.applyGmsCoreSystemCompat() {
 
     // 2. Disable the AccountValidityMonitor check that runs on resume
     val avmClass = mutableClassDefBy(AccountValidityMonitorFingerprint.method.definingClass)
-    val checkAccountMethod = avmClass.methods.first {
+    val checkAccountMethod = avmClass.methods.firstOrNull { m ->
+        m.name != "<init>" && m.name != "<clinit>" &&
+            m.parameterTypes.isEmpty() && m.returnType == "V" &&
+            m.implementation?.instructions?.any { ins ->
+                ins.opcode == Opcode.NEW_INSTANCE &&
+                    ((ins as? ReferenceInstruction)?.reference as? TypeReference)?.type?.contains("CheckAccountTask") == true
+            } == true
+    } ?: avmClass.methods.first {
         it.name == "d" && it.parameterTypes.isEmpty() && it.returnType == "V"
     }
     checkAccountMethod.addInstruction(
@@ -63,22 +72,47 @@ internal fun BytecodePatchContext.applyGmsCoreSystemCompat() {
     // 3. Keep the frictionless eligibility result intact, but prevent the
     //    MicroG failure path from clearing the selected account.
     val frictionlessClass = mutableClassDefBy(FrictionlessEligibilityTaskFingerprint.method.definingClass)
-    val eligibilityMethod = frictionlessClass.methods.first {
+    val eligibilityMethod = frictionlessClass.methods.firstOrNull { m ->
+        m.parameterTypes.isEmpty() && m.returnType == "Z" &&
+            m.implementation?.instructions?.any { ins ->
+                ins.getReference<MethodReference>()?.let { ref ->
+                    ref.returnType == "V" &&
+                        ref.parameterTypes.toList() == listOf("I") &&
+                        !ref.definingClass.startsWith("Landroid/") &&
+                        !ref.definingClass.startsWith("Ljava/")
+                } == true
+            } == true
+    } ?: frictionlessClass.methods.first {
         it.name == "f" && it.parameterTypes.isEmpty() && it.returnType == "Z"
     }
     eligibilityMethod.apply {
         val clearSelectedAccountIndex = indexOfFirstInstructionOrThrow {
             getReference<MethodReference>()?.let { ref ->
-                ref.name == "o" &&
-                    ref.returnType == "V" &&
-                    ref.parameterTypes.toList() == listOf("I")
+                ref.returnType == "V" &&
+                    ref.parameterTypes.toList() == listOf("I") &&
+                    !ref.definingClass.startsWith("Landroid/") &&
+                    !ref.definingClass.startsWith("Ljava/")
             } == true
         }
-        val accountHandlerClass = getInstruction(clearSelectedAccountIndex)
-            .getReference<MethodReference>()!!
-            .definingClass
+        val clearMethodRef = getInstruction(clearSelectedAccountIndex).getReference<MethodReference>()!!
+        val accountHandlerClass = clearMethodRef.definingClass
+        val accountHandlerDef = classDefByOrNull(accountHandlerClass)
+        // Resolve the ()V wrapper that delegates solely to clearMethodRef (e.g. p()V -> o(-1)V)
+        val noArgClearMethodName = accountHandlerDef?.methods?.firstOrNull { m ->
+            m.name != "<init>" && m.name != "<clinit>" &&
+                m.parameterTypes.isEmpty() && m.returnType == "V" &&
+                m.implementation?.instructions?.let { insns ->
+                    val selfCalls = insns.mapNotNull { ins ->
+                        ins.getReference<MethodReference>()?.takeIf { it.definingClass == accountHandlerClass }
+                    }
+                    selfCalls.size == 1 && selfCalls[0].name == clearMethodRef.name && selfCalls[0].parameterTypes == clearMethodRef.parameterTypes
+                } == true
+        }?.name ?: "p"
 
-        replaceInstruction(clearSelectedAccountIndex, "invoke-virtual {p0}, $accountHandlerClass->p()V")
+        Logger.getLogger("GmsCoreSystemCompat").info(
+            "Bound GmsCoreSystemCompat (avm=${avmClass.type}->${checkAccountMethod.name}, frictionless=${frictionlessClass.type}->${eligibilityMethod.name}, clear=$accountHandlerClass->${clearMethodRef.name} => $noArgClearMethodName)",
+        )
+        replaceInstruction(clearSelectedAccountIndex, "invoke-virtual {p0}, $accountHandlerClass->$noArgClearMethodName()V")
     }
 
     // 4. Bypass concurrent permission request crash guard (Cannot request permissions X when already requested Y)
@@ -136,7 +170,9 @@ internal fun BytecodePatchContext.applyGmsCoreSystemCompat() {
     SecondChanceNotificationOptInFingerprint.methodOrNull?.let { clinitMethod ->
         val arktClass = mutableClassDefBy(clinitMethod.definingClass)
         for (method in arktClass.methods) {
-            if (method.name == "go" && method.parameterTypes.toList() == listOf("Landroid/os/Bundle;")) {
+            if (method.name != "<init>" && method.returnType == "V" &&
+                method.parameterTypes.toList() == listOf("Landroid/os/Bundle;")
+            ) {
                 method.addInstructions(
                     0,
                     """

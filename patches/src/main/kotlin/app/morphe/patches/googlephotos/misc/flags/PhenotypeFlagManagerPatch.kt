@@ -15,7 +15,9 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import java.util.logging.Logger
 import app.morphe.patches.googlephotos.misc.backup.dcimAndBackupControlPatch
 import app.morphe.patches.googlephotos.misc.engine.mediaEngineAndAIFixesPatch
 import app.morphe.patches.googlephotos.misc.features.spoofFeaturesPatch
@@ -42,27 +44,12 @@ val phenotypeFlagManagerPatch = bytecodePatch(
         )
 
 
-        // 1. Unconditionally enable the 7th item (below Privacy) in the Settings Compose list
-        val menuBuilderMethod = SettingsMenuBuilderFingerprint.methodOrNull
-        if (menuBuilderMethod != null) {
-            val instructions = menuBuilderMethod.implementation?.instructions
-            if (instructions != null) {
-                val rAddIdx = instructions.indexOfFirst {
-                    it is ReferenceInstruction && it.reference.toString().contains("->r:L")
-                }
-                if (rAddIdx > 0) {
-                    for (i in (rAddIdx - 1) downTo 0) {
-                        val op = instructions.elementAt(i).opcode
-                        if (op == Opcode.IF_EQZ || op == Opcode.IF_NEZ) {
-                            menuBuilderMethod.replaceInstruction(i, "nop")
-                            break
-                        }
-                    }
-                }
-            }
+        // Resolve resource IDs at patch time (eliminating hardcoded ->r:L and hex literals)
+        val internalStrId = if (hasResourceId(ResourceType.STRING, "photos_settings_internal")) {
+            resourceId(ResourceType.STRING, "photos_settings_internal")
+        } else {
+            null
         }
-
-        // 2. Patch <clinit> of the menu builder class to set the icon to tune icon
         val tuneIconId = when {
             hasResourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24") ->
                 resourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24")
@@ -73,9 +60,8 @@ val phenotypeFlagManagerPatch = bytecodePatch(
 
         // Bind Settings resource IDs directly into PhenotypeFlagManager at patch time
         mutableClassDefBy("Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;").apply {
-            if (hasResourceId(ResourceType.STRING, "photos_settings_internal")) {
-                val internalStrId = resourceId(ResourceType.STRING, "photos_settings_internal").toInt()
-                methods.firstOrNull { it.name == "getBoundInternalStringResId" }?.returnEarly(internalStrId)
+            if (internalStrId != null) {
+                methods.firstOrNull { it.name == "getBoundInternalStringResId" }?.returnEarly(internalStrId.toInt())
             }
             if (tuneIconId != null) {
                 methods.firstOrNull { it.name == "getBoundTuneIconResId" }?.returnEarly(tuneIconId.toInt())
@@ -86,21 +72,60 @@ val phenotypeFlagManagerPatch = bytecodePatch(
             }
         }
 
-        val clinitMethod = SettingsMenuBuilderClinitFingerprint.methodOrNull
-        if (clinitMethod != null && tuneIconId != null) {
-            val clinitInstructions = clinitMethod.implementation?.instructions
+        // 1 & 2. Dynamically locate the Internal Settings menu item field via photos_settings_internal in <clinit>
+        val clinitFp = internalStrId?.let { settingsMenuBuilderClinitFingerprint(it) }
+        val clinitMethod = clinitFp?.methodOrNull
+        var internalItemFieldRef: String? = null
+        if (clinitMethod != null) {
+            val clinitInstructions = clinitMethod.implementation?.instructions?.toList()
             if (clinitInstructions != null) {
-                val rInitIdx = clinitInstructions.indexOfFirst {
-                    it is ReferenceInstruction && it.reference.toString().contains("->r:L")
+                val strIdx = clinitInstructions.indexOfFirst { ins ->
+                    ins is NarrowLiteralInstruction && ins.narrowLiteral.toLong() == internalStrId
                 }
-                if (rInitIdx > 0) {
-                    val drawableTypeMask = tuneIconId and 0xffff0000L
-                    for (i in (rInitIdx - 1) downTo 0) {
-                        val ins = clinitInstructions.elementAt(i)
-                        if (ins is NarrowLiteralInstruction &&
-                            ins is OneRegisterInstruction &&
-                            (ins.narrowLiteral.toLong() and 0xffff0000L) == drawableTypeMask) {
-                            clinitMethod.replaceInstruction(i, "const v${ins.registerA}, 0x${tuneIconId.toString(16)}")
+                if (strIdx != -1) {
+                    val sputIdx = ((strIdx + 1) until minOf(clinitInstructions.size, strIdx + 15)).firstOrNull { i ->
+                        clinitInstructions[i].opcode == Opcode.SPUT_OBJECT &&
+                            (clinitInstructions[i] as? ReferenceInstruction)?.reference is FieldReference
+                    }
+                    if (sputIdx != null) {
+                        val fr = (clinitInstructions[sputIdx] as ReferenceInstruction).reference as FieldReference
+                        internalItemFieldRef = "${fr.definingClass}->${fr.name}:${fr.type}"
+                    }
+
+                    // Replace the Internal item icon drawable right before photos_settings_internal with tune icon
+                    if (tuneIconId != null) {
+                        val drawableTypeMask = tuneIconId and 0xffff0000L
+                        for (i in (strIdx - 1) downTo maxOf(0, strIdx - 15)) {
+                            val ins = clinitInstructions[i]
+                            if (ins is NarrowLiteralInstruction &&
+                                ins is OneRegisterInstruction &&
+                                (ins.narrowLiteral.toLong() and 0xffff0000L) == drawableTypeMask
+                            ) {
+                                clinitMethod.replaceInstruction(i, "const v${ins.registerA}, 0x${tuneIconId.toString(16)}")
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unconditionally enable the Internal (Morphe) item in the Settings Compose list
+        val menuBuilderMethod = clinitFp?.let { settingsMenuBuilderFingerprint(it).methodOrNull }
+        if (menuBuilderMethod != null && internalItemFieldRef != null) {
+            val instructions = menuBuilderMethod.implementation?.instructions?.toList()
+            if (instructions != null) {
+                val itemAddIdx = instructions.indexOfFirst {
+                    it is ReferenceInstruction && it.reference.toString() == internalItemFieldRef
+                }
+                if (itemAddIdx > 0) {
+                    for (i in (itemAddIdx - 1) downTo 0) {
+                        val op = instructions[i].opcode
+                        if (op == Opcode.IF_EQZ || op == Opcode.IF_NEZ) {
+                            menuBuilderMethod.replaceInstruction(i, "nop")
+                            Logger.getLogger("PhenotypeFlagManagerPatch").info(
+                                "Bound Settings menu item ($internalItemFieldRef in ${menuBuilderMethod.definingClass}->${menuBuilderMethod.name})",
+                            )
                             break
                         }
                     }

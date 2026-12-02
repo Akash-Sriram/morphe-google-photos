@@ -57,6 +57,32 @@ public class PhotosBackupHelper {
     private static String getBoundSelectiveFieldName() { return "e"; }
     private static String getBoundFoldersFieldName() { return "f"; }
 
+    // Bound at patch time by GmsCoreBackup via returnEarly(String)
+    private static String getBoundAccountHandlerClass() { return ""; }
+    private static String getBoundAccountHandlerGetIdMethod() { return "d"; }
+    private static String getBoundAccountStoreClass() { return ""; }
+    private static String getBoundAccountStoreListMethod() { return "h"; }
+    private static String getBoundAccountStoreIsValidMethod() { return "p"; }
+    private static String getBoundAccountStoreGetAccountMethod() { return "e"; }
+    private static String getBoundAccountGetStringMethod() { return "e"; }
+
+    private static Object resolveServiceViaLocator(Context context, String targetClassName) {
+        if (context == null || targetClassName == null || targetClassName.isEmpty()) return null;
+        String locatorClass = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass();
+        if (locatorClass == null || locatorClass.isEmpty()) return null;
+        String locatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
+        if (locatorMethod == null || locatorMethod.isEmpty()) locatorMethod = "e";
+        try {
+            ClassLoader cl = context.getClassLoader();
+            Class<?> locClass = cl.loadClass(locatorClass);
+            Method getService = locClass.getMethod(locatorMethod, Context.class, Class.class);
+            Class<?> targetClass = cl.loadClass(targetClassName);
+            return getService.invoke(null, context, targetClass);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     private static volatile Class<?> sCachedSettingsClass;
     private static volatile Field sEmailField, sEnabledField, sCellularField, sRoamingField, sSelectiveField, sFoldersField;
     private static volatile Constructor<?> sSettingsCtor;
@@ -192,8 +218,8 @@ public class PhotosBackupHelper {
             if (activeKey >= 0) {
                 if (accountStore != null) {
                     try {
-                        Method pMethod = accountStore.getClass().getMethod("p", int.class);
-                        Boolean isValid = (Boolean) pMethod.invoke(accountStore, activeKey);
+                        Method isValidMethod = accountStore.getClass().getMethod(getBoundAccountStoreIsValidMethod(), int.class);
+                        Boolean isValid = (Boolean) isValidMethod.invoke(accountStore, activeKey);
                         if (isValid != null && isValid) {
                             logBackup("Resolved registered active account key: " + activeKey);
                             return activeKey;
@@ -222,8 +248,8 @@ public class PhotosBackupHelper {
 
             if (accountStore != null) {
                 try {
-                    Method hMethod = accountStore.getClass().getMethod("h");
-                    List<?> list = (List<?>) hMethod.invoke(accountStore);
+                    Method listMethod = accountStore.getClass().getMethod(getBoundAccountStoreListMethod());
+                    List<?> list = (List<?>) listMethod.invoke(accountStore);
                     if (list != null && !list.isEmpty()) {
                         Object first = list.get(0);
                         if (first instanceof Integer) {
@@ -234,51 +260,29 @@ public class PhotosBackupHelper {
                 } catch (Throwable ignored) {}
             }
 
-            ClassLoader classLoader = context.getClassLoader();
-            List<String> locators = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
-                    app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
-                    new String[]{"cdhf", "ccym", "cbyf", "bzoq", "bxoe"});
-            String locatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
-            if (locatorMethod == null || locatorMethod.isEmpty()) locatorMethod = "e";
-            String[] handlers = {"cbne", "cbdz", "cbqo", "cbnu", "cboe", "cbmw"};
-            String[] stores = {"cbnl", "cbeg", "cboi", "cbfc", "cbdr", "cbde"};
-
-            for (String locName : locators) {
+            Object handler = resolveServiceViaLocator(context, getBoundAccountHandlerClass());
+            if (handler != null) {
                 try {
-                    Class<?> locClass = classLoader.loadClass(locName);
-                    Method eMethod = locClass.getMethod(locatorMethod, Context.class, Class.class);
-
-                    for (String handlerName : handlers) {
-                        try {
-                            Class<?> hClass = classLoader.loadClass(handlerName);
-                            Object handler = eMethod.invoke(null, context, hClass);
-                            if (handler != null) {
-                                Method dMethod = handler.getClass().getMethod("d");
-                                Integer id = (Integer) dMethod.invoke(handler);
-                                if (id != null && id >= 0) {
-                                    logBackup("Resolved active account ID via ServiceLocator (" + locName + " -> " + handlerName + ".d()): " + id);
-                                    return id;
-                                }
-                            }
-                        } catch (Throwable ignored) {}
+                    Method getIdMethod = handler.getClass().getMethod(getBoundAccountHandlerGetIdMethod());
+                    Integer id = (Integer) getIdMethod.invoke(handler);
+                    if (id != null && id >= 0) {
+                        logBackup("Resolved active account ID via bound AccountHandler: " + id);
+                        return id;
                     }
+                } catch (Throwable ignored) {}
+            }
 
-                    for (String storeName : stores) {
-                        try {
-                            Class<?> sClass = classLoader.loadClass(storeName);
-                            Object store = eMethod.invoke(null, context, sClass);
-                            if (store != null) {
-                                Method hMethod = store.getClass().getMethod("h");
-                                List<?> list = (List<?>) hMethod.invoke(store);
-                                if (list != null && !list.isEmpty()) {
-                                    Object first = list.get(0);
-                                    if (first instanceof Integer && ((Integer) first) >= 0) {
-                                        logBackup("Resolved registered account ID via ServiceLocator (" + locName + " -> " + storeName + ".h()): " + first);
-                                        return (Integer) first;
-                                    }
-                                }
-                            }
-                        } catch (Throwable ignored) {}
+            Object store = resolveServiceViaLocator(context, getBoundAccountStoreClass());
+            if (store != null) {
+                try {
+                    Method listMethod = store.getClass().getMethod(getBoundAccountStoreListMethod());
+                    List<?> list = (List<?>) listMethod.invoke(store);
+                    if (list != null && !list.isEmpty()) {
+                        Object first = list.get(0);
+                        if (first instanceof Integer && ((Integer) first) >= 0) {
+                            logBackup("Resolved registered account ID via bound AccountStore: " + first);
+                            return (Integer) first;
+                        }
                     }
                 } catch (Throwable ignored) {}
             }
@@ -290,48 +294,24 @@ public class PhotosBackupHelper {
 
     public static int resolveRegisteredAccountFromEmail(String gmsEmail, Object accountStore, Context context) {
         if (accountStore == null && context != null) {
-            try {
-                ClassLoader cl = context.getClassLoader();
-                List<String> locators = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
-                        app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
-                        new String[]{"cdhf", "ccym", "cbyf", "bzoq", "bxoe"});
-                String locatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
-                if (locatorMethod == null || locatorMethod.isEmpty()) locatorMethod = "e";
-                String[] stores = {"cbnl", "cbeg", "cboi", "cbfc", "cbdr", "cbde"};
-                for (String loc : locators) {
-                    try {
-                        Class<?> locClass = cl.loadClass(loc);
-                        Method eMethod = locClass.getMethod(locatorMethod, Context.class, Class.class);
-                        for (String storeName : stores) {
-                            try {
-                                Class<?> sClass = cl.loadClass(storeName);
-                                Object store = eMethod.invoke(null, context, sClass);
-                                if (store != null) {
-                                    accountStore = store;
-                                    break;
-                                }
-                            } catch (Throwable ignored) {}
-                        }
-                        if (accountStore != null) break;
-                    } catch (Throwable ignored) {}
-                }
-            } catch (Throwable ignored) {}
+            accountStore = resolveServiceViaLocator(context, getBoundAccountStoreClass());
         }
         if (accountStore != null) {
             try {
-                Method hMethod = accountStore.getClass().getMethod("h");
-                List<?> accountIds = (List<?>) hMethod.invoke(accountStore);
+                Method listMethod = accountStore.getClass().getMethod(getBoundAccountStoreListMethod());
+                List<?> accountIds = (List<?>) listMethod.invoke(accountStore);
                 if (accountIds != null && !accountIds.isEmpty()) {
-                    Method eMethod = accountStore.getClass().getMethod("e", int.class);
+                    Method getAccountMethod = accountStore.getClass().getMethod(getBoundAccountStoreGetAccountMethod(), int.class);
                     if (gmsEmail != null && !gmsEmail.trim().isEmpty()) {
                         String cleanGms = gmsEmail.trim().toLowerCase(Locale.US);
+                        String getStrMethodName = getBoundAccountGetStringMethod();
                         for (Object idObj : accountIds) {
                             if (idObj instanceof Integer) {
                                 int id = (Integer) idObj;
-                                Object cbec = eMethod.invoke(accountStore, id);
-                                if (cbec != null) {
-                                    Method getStrMethod = cbec.getClass().getMethod("e", String.class);
-                                    String email = (String) getStrMethod.invoke(cbec, "account_name");
+                                Object account = getAccountMethod.invoke(accountStore, id);
+                                if (account != null) {
+                                    Method getStrMethod = account.getClass().getMethod(getStrMethodName, String.class);
+                                    String email = (String) getStrMethod.invoke(account, "account_name");
                                     if (email != null && email.trim().toLowerCase(Locale.US).equals(cleanGms)) {
                                         Logger.printInfo(() -> "Resolved GMS Core email " + gmsEmail + " to Photos account " + id);
                                         return id;

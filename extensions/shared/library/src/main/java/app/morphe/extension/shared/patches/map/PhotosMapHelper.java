@@ -59,6 +59,7 @@ public class PhotosMapHelper {
     private static String getBoundMixinMapField() { return ""; }
     private static String getBoundMixinTintMethod() { return "b"; }
     private static String getBoundMapSetMyLocationMethod() { return "f"; }
+    private static String getBoundMapExploreCameraIdleMethod() { return "ba"; }
     private static String getBoundCameraUpdateFactoryClass() { return ""; }
     private static String getBoundCameraUpdateZoomMethod() { return ""; }
 
@@ -1297,9 +1298,12 @@ public class PhotosMapHelper {
                             return val;
                         }
                         try {
-                            val.getClass().getDeclaredMethod("ba");
-                            SafeLog.d("MorpheLocation", "Found MapExploreController in field: " + f.getName() + " (" + val.getClass().getName() + ")");
-                            return val;
+                            String idleMethod = getBoundMapExploreCameraIdleMethod();
+                            if (idleMethod != null && !idleMethod.isEmpty()) {
+                                val.getClass().getDeclaredMethod(idleMethod);
+                                SafeLog.d("MorpheLocation", "Found MapExploreController in field: " + f.getName() + " (" + val.getClass().getName() + ")");
+                                return val;
+                            }
                         } catch (NoSuchMethodException ignored) {}
                     }
                 }
