@@ -1,3 +1,16 @@
+## [1.19.0-dev.10](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0-dev.9...v1.19.0-dev.10) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Branding:** consolidate package options into single editable dropdown ([2053710](https://github.com/Akash-Sriram/morphe-google-photos/commit/20537100720e23cad69c72389979b690a77df0b8))
+* **Google Photos - Gms:** add HTTPS redirect fallback for photos.app.goo.gl dynamic links ([ed19a80](https://github.com/Akash-Sriram/morphe-google-photos/commit/ed19a8005f7b557e2e244b6f1cf22e1e97da418f)), closes [#100](https://github.com/Akash-Sriram/morphe-google-photos/issues/100)
+* **Google Photos - Toolkit:** bind Toolkit symbols at patch time and fix online Trash/Archive sync ([4498150](https://github.com/Akash-Sriram/morphe-google-photos/commit/44981508bc2fe4bf19cfa55907d772081d062485)), closes [#99](https://github.com/Akash-Sriram/morphe-google-photos/issues/99)
+
+### ✨ New Features
+
+* **Google Photos - Branding:** consolidate package options and shorten preset labels ([d21a663](https://github.com/Akash-Sriram/morphe-google-photos/commit/d21a66348c676c0528cd8e832a35453c89dd1825))
+* **Google Photos - Compat:** add Google Photos 8.2.1.1030301731 and 8.3.0.1032258758 targets ([c948fa9](https://github.com/Akash-Sriram/morphe-google-photos/commit/c948fa96e8ce12ae577aca4c5aa18dc8ebb4bec3))
+
 ## [1.19.0-dev.9](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0-dev.8...v1.19.0-dev.9) (2026-11-29)
 
 ### 🐛 Bug Fixes
