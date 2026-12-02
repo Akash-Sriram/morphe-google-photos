@@ -22,14 +22,7 @@ import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreAvatar() {
-    // 1. Account Avatar initialization
-    HomeActivityOnCreateFingerprint.method.addInstructions(
-        0,
-        """
-        invoke-static/range { p0 .. p0 }, Lapp/morphe/extension/shared/patches/GooglePhotosAccountAvatar;->install(Landroid/app/Activity;)V
-        """.trimIndent(),
-    )
-
+    // Native avatars are served organically by MicroG-RE (MdiSyncService + MobStoreFileService).
     // 1.1 OneGoogle Blue Aura Ring for Avatar & Account Switcher
     classDefByOrNull("Lcom/google/android/libraries/onegoogle/account/disc/AccountParticleDisc;")?.let { apdClassDef ->
         val mutableApd = mutableClassDefBy(apdClassDef)

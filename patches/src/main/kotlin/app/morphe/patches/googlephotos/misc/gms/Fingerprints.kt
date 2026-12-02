@@ -255,5 +255,28 @@ internal object BackupSettingsEntryLaunchedEffectFingerprint : Fingerprint(
     },
 )
 
+/**
+ * Matches `PhenotypeFlag.get()` which checks if GmsCore is installed as a system app
+ * via `(getApplicationInfo("...", 0).flags & 129) != 0`.
+ */
+internal object PhenotypeFlagGetFingerprint : Fingerprint(
+    strings = listOf(
+        "Must call PhenotypeFlagInitializer.maybeInit() first",
+    ),
+)
+
+/**
+ * Matches `androidx.core.provider.FontProvider.getFontFamilyResult(...)` which verifies
+ * the font provider package's signing certificate against Google's GMS certificates before
+ * querying `*.android.gms.fonts`.
+ */
+internal object FontProviderCertCheckFingerprint : Fingerprint(
+    strings = listOf(
+        "FontProvider.getProvider",
+        "Found content provider ",
+        "No package found for authority: ",
+    ),
+)
+
 
 

@@ -3,6 +3,7 @@ package app.morphe.patches.googlephotos.misc.gms
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
+import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.patches.googlephotos.misc.gms.Constants.PHOTOS_PACKAGE_NAME
@@ -11,6 +12,7 @@ import app.morphe.util.getReference
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
@@ -192,6 +194,44 @@ internal fun BytecodePatchContext.applyGmsCoreSystemCompat() {
                     return-void
                     """.trimIndent(),
                 )
+            }
+        }
+    }
+
+    // 7. Bypass PhenotypeFlag's (flags & 129) != 0 system-app check so Photos queries MicroG-RE natively
+    PhenotypeFlagGetFingerprint.methodOrNull?.let { method ->
+        val instructions = method.instructions
+        val andIndex = instructions.indexOfFirst { instruction ->
+            (instruction.opcode == Opcode.AND_INT_LIT16 || instruction.opcode == Opcode.AND_INT_LIT8) &&
+                (instruction as? NarrowLiteralInstruction)?.narrowLiteral == 129
+        }
+        if (andIndex != -1) {
+            val register = (instructions[andIndex] as OneRegisterInstruction).registerA
+            method.replaceInstruction(andIndex, "const/4 v$register, 0x1")
+
+            val ifIndex = instructions.subList(andIndex, minOf(instructions.size, andIndex + 5))
+                .indexOfFirst { it.opcode == Opcode.IF_EQZ }
+            if (ifIndex != -1) {
+                method.replaceInstruction(andIndex + ifIndex, "nop")
+            }
+        }
+    }
+
+    // 8. Bypass androidx.core.provider.FontProvider GMS certificate verification
+    //    so Photos can query MicroG-RE's FontsProvider (*.android.gms.fonts).
+    FontProviderCertCheckFingerprint.methodOrNull?.let { method ->
+        val instructions = method.instructions.toList()
+        for (index in 0 until instructions.size - 1) {
+            val insn = instructions[index]
+            if (insn.opcode != Opcode.INVOKE_STATIC) continue
+            val ref = insn.getReference<MethodReference>() ?: continue
+            if (ref.definingClass == method.definingClass &&
+                ref.returnType == "Z" &&
+                ref.parameterTypes == listOf("Ljava/util/List;", "Ljava/util/List;") &&
+                instructions[index + 1].opcode == Opcode.MOVE_RESULT
+            ) {
+                val register = (instructions[index + 1] as OneRegisterInstruction).registerA
+                method.replaceInstruction(index + 1, "const/16 v$register, 0x1")
             }
         }
     }
