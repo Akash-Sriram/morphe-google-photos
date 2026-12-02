@@ -540,6 +540,8 @@ public class StorageScanner {
         public int screenshotCount = 0;
         public long quotaBytes = 0;
         public int quotaCount = 0;
+        public long freeBytes = 0;
+        public int freeCount = 0;
         public long totalBytes = 0;
         public int totalCount = 0;
     }
@@ -566,6 +568,8 @@ public class StorageScanner {
                     "COUNT(CASE WHEN filename LIKE 'Screenshot%' OR filename LIKE 'Screenshot_%' THEN 1 END), " +
                     "SUM(CASE WHEN quota_charged_bytes > 0 THEN quota_charged_bytes ELSE 0 END), " +
                     "COUNT(CASE WHEN quota_charged_bytes > 0 THEN 1 END), " +
+                    "SUM(CASE WHEN coalesce(quota_charged_bytes, 0) <= 0 THEN coalesce(size_bytes, 0) ELSE 0 END), " +
+                    "COUNT(CASE WHEN coalesce(quota_charged_bytes, 0) <= 0 THEN 1 END), " +
                     "SUM(coalesce(size_bytes, 0)), " +
                     "COUNT(1) " +
                     "FROM " + table + " WHERE (trash_timestamp IS NULL OR trash_timestamp = 0)";
@@ -580,8 +584,10 @@ public class StorageScanner {
                     b.screenshotCount = c.getInt(5);
                     b.quotaBytes = c.getLong(6);
                     b.quotaCount = c.getInt(7);
-                    b.totalBytes = c.getLong(8);
-                    b.totalCount = c.getInt(9);
+                    b.freeBytes = c.getLong(8);
+                    b.freeCount = c.getInt(9);
+                    b.totalBytes = c.getLong(10);
+                    b.totalCount = c.getInt(11);
                 }
             }
         } catch (Throwable t) {

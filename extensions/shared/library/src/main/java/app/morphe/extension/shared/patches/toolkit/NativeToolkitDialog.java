@@ -543,11 +543,19 @@ public class NativeToolkitDialog {
 
                         tvScanButtonLabel.setText("Scan & Filter (" + allQueriedItems.size() + ")");
                         int consuming = 0;
+                        int freeCount = 0;
                         long totalQuotaBytes = 0;
+                        long totalFreeBytes = 0;
+                        long totalActualBytes = 0;
                         for (StorageScanner.MediaItem it : allQueriedItems) {
+                            long itemBytes = it.sizeBytes > 0 ? it.sizeBytes : it.quotaBytes;
+                            totalActualBytes += itemBytes;
                             if (it.quotaBytes > 0) {
                                 consuming++;
                                 totalQuotaBytes += it.quotaBytes;
+                            } else {
+                                freeCount++;
+                                totalFreeBytes += itemBytes;
                             }
                         }
                         if (currentCriteria.similarityThreshold > 0) {
@@ -557,9 +565,9 @@ public class NativeToolkitDialog {
                                 if (it.isDuplicate) dupCount++;
                                 if (it.clusterId > clusterCount) clusterCount = it.clusterId;
                             }
-                            tvResultsStatus.setText(clusterCount + " duplicate sets (" + dupCount + " duplicates selected, " + (allQueriedItems.size() - dupCount) + " kept) • " + StorageScanner.formatBytes(totalQuotaBytes));
+                            tvResultsStatus.setText(clusterCount + " duplicate sets (" + dupCount + " duplicates selected, " + (allQueriedItems.size() - dupCount) + " kept) • Total " + StorageScanner.formatBytes(totalActualBytes) + " (Consumed " + StorageScanner.formatBytes(totalQuotaBytes) + ")");
                         } else {
-                            tvResultsStatus.setText(allQueriedItems.size() + " matched • " + consuming + " consuming (" + StorageScanner.formatBytes(totalQuotaBytes) + ")");
+                            tvResultsStatus.setText(allQueriedItems.size() + " matched (" + StorageScanner.formatBytes(totalActualBytes) + ") • " + consuming + " consumed (" + StorageScanner.formatBytes(totalQuotaBytes) + ") • " + freeCount + " free (" + StorageScanner.formatBytes(totalFreeBytes) + ")");
                         }
                         currentPageRef[0] = 0;
                         if (updateSelectionSummaryRef[0] != null) updateSelectionSummaryRef[0].run();
@@ -1303,13 +1311,19 @@ public class NativeToolkitDialog {
             tvActionsActiveBadge.setText(selCount + " selected");
             if (dockedBottomBarRef[0] != null) {
                 if (selCount > 0) {
-                    long selBytes = 0;
+                    long selTotalBytes = 0;
+                    long selQuotaBytes = 0;
                     for (StorageScanner.MediaItem it : allQueriedItems) {
                         if (selectedMediaKeys.contains(getItemKey(it))) {
-                            selBytes += (it.quotaBytes > 0 ? it.quotaBytes : it.sizeBytes);
+                            selTotalBytes += (it.sizeBytes > 0 ? it.sizeBytes : it.quotaBytes);
+                            if (it.quotaBytes > 0) selQuotaBytes += it.quotaBytes;
                         }
                     }
-                    tvDockedSummary.setText(selCount + " sel • " + StorageScanner.formatBytes(selBytes));
+                    String selLabel = selCount + " sel • " + StorageScanner.formatBytes(selTotalBytes);
+                    if (selQuotaBytes > 0 && selQuotaBytes < selTotalBytes) {
+                        selLabel += " (" + StorageScanner.formatBytes(selQuotaBytes) + " quota)";
+                    }
+                    tvDockedSummary.setText(selLabel);
                     dockedBottomBarRef[0].setVisibility(View.VISIBLE);
                     if (dockedBottomDividerRef[0] != null) dockedBottomDividerRef[0].setVisibility(View.VISIBLE);
                 } else {
@@ -2474,14 +2488,31 @@ public class NativeToolkitDialog {
             int selCount = selectedMediaKeys.size();
             int total = allQueriedItems.size();
             int consuming = 0;
+            int freeCount = 0;
+            long totalActualBytes = 0;
             long totalQuotaBytes = 0;
+            long totalFreeBytes = 0;
+            long selActualBytes = 0;
             for (StorageScanner.MediaItem it : allQueriedItems) {
+                long itemBytes = it.sizeBytes > 0 ? it.sizeBytes : it.quotaBytes;
+                totalActualBytes += itemBytes;
                 if (it.quotaBytes > 0) {
                     consuming++;
                     totalQuotaBytes += it.quotaBytes;
+                } else {
+                    freeCount++;
+                    totalFreeBytes += itemBytes;
+                }
+                if (selCount > 0 && selectedMediaKeys.contains(getItemKey(it))) {
+                    selActualBytes += itemBytes;
                 }
             }
-            tvResultsStatus.setText(total + " matched • " + selCount + " selected • " + consuming + " consuming (" + StorageScanner.formatBytes(totalQuotaBytes) + ")");
+            String selPart = selCount > 0
+                    ? (selCount + " sel (" + StorageScanner.formatBytes(selActualBytes) + ") • ")
+                    : "";
+            tvResultsStatus.setText(total + " matched (" + StorageScanner.formatBytes(totalActualBytes) + ") • " + selPart
+                    + consuming + " consumed (" + StorageScanner.formatBytes(totalQuotaBytes) + ") • "
+                    + freeCount + " free (" + StorageScanner.formatBytes(totalFreeBytes) + ")");
         };
 
         LinearLayout actionsGrid = new LinearLayout(activity);
@@ -8138,11 +8169,48 @@ public class NativeToolkitDialog {
 
         container.addView(bar);
 
+        // Actual cloud footprint headline: Total vs Consumed (Quota) vs Free (Non-Consuming)
+        TextView tvCloudTotals = new TextView(activity);
+        tvCloudTotals.setText("Cloud Total: " + StorageScanner.formatBytes(b.totalBytes)
+                + "  •  Consumed: " + StorageScanner.formatBytes(b.quotaBytes)
+                + "  •  Free: " + StorageScanner.formatBytes(b.freeBytes));
+        tvCloudTotals.setTextSize(10.5f);
+        tvCloudTotals.setTypeface(null, Typeface.BOLD);
+        tvCloudTotals.setTextColor(theme.textSecondary);
+        LinearLayout.LayoutParams ctLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ctLp.bottomMargin = (int) (5 * density);
+        tvCloudTotals.setLayoutParams(ctLp);
+        container.addView(tvCloudTotals);
+
         // Legend row with tap to filter
         HorizontalScrollView hLegend = new HorizontalScrollView(activity);
         hLegend.setHorizontalScrollBarEnabled(false);
         LinearLayout legendRow = new LinearLayout(activity);
         legendRow.setOrientation(LinearLayout.HORIZONTAL);
+
+        if (b.totalBytes > 0) {
+            legendRow.addView(createLegendItem(activity, "● Total: " + StorageScanner.formatBytes(b.totalBytes), theme.textPrimary, density, theme, () -> {
+                StorageScanner.FilterCriteria c = new StorageScanner.FilterCriteria();
+                c.space = StorageScanner.SpaceFilter.ANY;
+                onFilterTrigger.accept(c);
+            }));
+        }
+
+        if (b.quotaBytes > 0) {
+            legendRow.addView(createLegendItem(activity, "● Consumed: " + StorageScanner.formatBytes(b.quotaBytes), 0xFFFF7043, density, theme, () -> {
+                StorageScanner.FilterCriteria c = new StorageScanner.FilterCriteria();
+                c.space = StorageScanner.SpaceFilter.CONSUMING;
+                onFilterTrigger.accept(c);
+            }));
+        }
+
+        if (b.freeBytes > 0) {
+            legendRow.addView(createLegendItem(activity, "● Free: " + StorageScanner.formatBytes(b.freeBytes), 0xFF4CAF50, density, theme, () -> {
+                StorageScanner.FilterCriteria c = new StorageScanner.FilterCriteria();
+                c.space = StorageScanner.SpaceFilter.NON_CONSUMING;
+                onFilterTrigger.accept(c);
+            }));
+        }
 
         if (b.photoBytes > 0) {
             legendRow.addView(createLegendItem(activity, "● Photos: " + StorageScanner.formatBytes(b.photoBytes), colPhoto, density, theme, () -> {
@@ -8165,14 +8233,6 @@ public class NativeToolkitDialog {
                 StorageScanner.FilterCriteria c = new StorageScanner.FilterCriteria();
                 c.mediaType = "image";
                 c.fileNameRegex = "(?i).*screenshot.*";
-                onFilterTrigger.accept(c);
-            }));
-        }
-
-        if (b.quotaBytes > 0) {
-            legendRow.addView(createLegendItem(activity, "● Quota: " + StorageScanner.formatBytes(b.quotaBytes), 0xFFFF7043, density, theme, () -> {
-                StorageScanner.FilterCriteria c = new StorageScanner.FilterCriteria();
-                c.space = StorageScanner.SpaceFilter.CONSUMING;
                 onFilterTrigger.accept(c);
             }));
         }
