@@ -533,7 +533,6 @@ public class Utils {
         }
 
         app.morphe.extension.shared.patches.DeviceSpoofHelper.init(appContext);
-        seedPhenotypeEarly(appContext);
         ensureNotificationChannels(appContext);
 
         AppLanguage language = BaseSettings.MORPHE_LANGUAGE.get();
@@ -555,20 +554,6 @@ public class Utils {
         } catch (Throwable t) {
             Logger.printInfo(() -> "ensureNotificationChannels failed: " + t);
         }
-    }
-
-    public static void seedPhenotypeEarly(Context context) {
-        try {
-            app.morphe.extension.shared.patches.PhenotypeSeedData.ensureSeeded(context);
-        } catch (Throwable t) {
-            Logger.printInfo(() -> "seedPhenotypeEarly: PhenotypeSeedData failed: " + t);
-        }
-    }
-
-    public static void seedPhenotypeFlags(Context context) {
-        try {
-            app.morphe.extension.shared.patches.PhenotypeSeedData.ensureSeeded(context);
-        } catch (Throwable ignored) {}
     }
 
     public static void setClipboard(CharSequence text) {

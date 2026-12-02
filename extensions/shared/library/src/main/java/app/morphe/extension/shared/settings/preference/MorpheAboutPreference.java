@@ -351,18 +351,6 @@ public class MorpheAboutPreference extends Preference {
     @Override
     protected void onBindView(View view) {
         super.onBindView(view);
-        view.setOnLongClickListener(v -> {
-            Context ctx = getContext();
-            if (ctx instanceof Activity activity) {
-                try {
-                    Class<?> seederClass = Class.forName("app.morphe.extension.shared.patches.PhotosModelSeeder");
-                    seederClass.getMethod("showModelManagerDialog", Activity.class).invoke(null, activity);
-                    return true;
-                } catch (Throwable ignored) {
-                }
-            }
-            return false;
-        });
     }
 
     public MorpheAboutPreference(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
@@ -414,22 +402,6 @@ class WebViewDialog extends Dialog {
         webView.setVerticalScrollBarEnabled(false); // Disable the vertical scrollbar.
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
         webView.getSettings().setJavaScriptEnabled(true);
-        webView.addJavascriptInterface(new Object() {
-            @JavascriptInterface
-            public void onVersionLongPress() {
-                Utils.runOnMainThreadNowOrLater(() -> {
-                    Context ctx = getContext();
-                    if (ctx instanceof Activity activity) {
-                        try {
-                            Class<?> seederClass = Class.forName("app.morphe.extension.shared.patches.PhotosModelSeeder");
-                            seederClass.getMethod("showModelManagerDialog", Activity.class).invoke(null, activity);
-                        } catch (Throwable t) {
-                            Logger.printException(() -> "Failed to open Model Manager dialog", t);
-                        }
-                    }
-                });
-            }
-        }, "morpheBridge");
         webView.setWebViewClient(new OpenLinksExternallyWebClient());
         webView.loadDataWithBaseURL(null, htmlContent, "text/html", "utf-8", null);
 

@@ -1,5 +1,7 @@
 package app.morphe.extension.shared.patches;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import java.lang.reflect.Field;
 import app.morphe.extension.shared.Logger;
 
@@ -12,6 +14,17 @@ public final class BentoDecorationPatch {
     private static volatile Field isG1Field = null;
 
     private BentoDecorationPatch() {}
+
+    public static boolean isBlueRingEnabled(Context context) {
+        if (context == null) return true;
+        try {
+            SharedPreferences prefs = context.getSharedPreferences(
+                    "com.google.android.apps.photos.phenotype", Context.MODE_PRIVATE);
+            return prefs.getBoolean("45781251", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
 
     /** Bound at patch time by GmsCoreAvatar to the active account's isG1Account boolean field. */
     private static String getBoundIsG1FieldName() {

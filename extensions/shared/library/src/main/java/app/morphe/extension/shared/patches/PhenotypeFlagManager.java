@@ -933,58 +933,12 @@ public final class PhenotypeFlagManager {
                 decor.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
                     @Override
                     public void onGlobalLayout() {
-                        try {
-                            attachAboutEasterEgg(activity, decor);
-                        } catch (Throwable ignored) {}
                     }
                 });
             } catch (Throwable t) {
                 Logger.printException(() -> "Error in hookAboutActivity", t);
             }
         });
-    }
-
-    private static void attachAboutEasterEgg(Activity activity, View view) {
-        if (view == null) return;
-        if (view instanceof TextView) {
-            TextView tv = (TextView) view;
-            CharSequence cs = tv.getText();
-            if (cs != null) {
-                String str = cs.toString().trim();
-                boolean isVersionText = str.equalsIgnoreCase("Version")
-                        || str.toLowerCase().startsWith("version ")
-                        || str.matches("^\\d+\\.\\d+(\\.\\d+)?.*");
-                if (isVersionText) {
-                    if (tv.getTag(TAG_ABOUT_HOOKED) == null) {
-                        tv.setTag(TAG_ABOUT_HOOKED, Boolean.TRUE);
-                        View.OnLongClickListener longClick = v -> {
-                            Logger.printInfo(() -> "Version view long-pressed! Launching Model Manager Dialog...");
-                            try {
-                                PhotosModelSeeder.showModelManagerDialog(activity);
-                            } catch (Throwable t) {
-                                Logger.printException(() -> "Error opening Model Manager dialog", t);
-                            }
-                            return true;
-                        };
-                        tv.setOnLongClickListener(longClick);
-
-                        View parent = (View) tv.getParent();
-                        if (parent != null) {
-                            parent.setOnLongClickListener(longClick);
-                            if (parent.getParent() instanceof View) {
-                                ((View) parent.getParent()).setOnLongClickListener(longClick);
-                            }
-                        }
-                        Logger.printInfo(() -> "Attached On-Device AI Model Manager easter egg to version view: " + str);
-                    }
-                }
-            }
-        } else if (view instanceof ViewGroup) {
-            ViewGroup vg = (ViewGroup) view;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                attachAboutEasterEgg(activity, vg.getChildAt(i));
-            }
-        }
     }
 
     private static int getNavigationBarBottomInset(Activity activity, View view) {
@@ -1198,7 +1152,6 @@ public final class PhenotypeFlagManager {
                     View legacyChip = content.findViewWithTag(SETTINGS_TOP_CHIP_TAG);
                     if (legacyChip != null) content.removeView(legacyChip);
                 }
-                attachAboutEasterEgg(activity, activity.getWindow().getDecorView());
             } catch (Throwable t) {
                 Logger.printException(() -> "Error in settings activity post-layout cleanup", t);
             }
@@ -1347,7 +1300,7 @@ public final class PhenotypeFlagManager {
         private final Set<String> searchCollapsedCategories = new HashSet<>();
         private final TextView tvSub;
         private final LinearLayout emptyContainer;
-        private int selectedTab = TAB_CURATED;
+        private int selectedTab = TAB_CUSTOM;
         private int totalFlagsCount = 0;
         private int activeFlagsCount = 0;
         private int curatedTotalCount = 0;
@@ -1532,9 +1485,8 @@ public final class PhenotypeFlagManager {
                     Object v = sanitizeValue(k, all.get(k));
                     customItems.add(new DisplayItem(k, v));
                 }
-            } else {
-                selectedTab = TAB_CURATED;
             }
+            selectedTab = TAB_CUSTOM;
 
             updateActiveList();
             if (tabListener != null) {
@@ -1545,25 +1497,15 @@ public final class PhenotypeFlagManager {
 
         private void updateActiveList() {
             allItems.clear();
-            if (selectedTab == TAB_CURATED || customKeysSet.isEmpty()) {
-                allItems.addAll(curatedItems);
-                this.totalFlagsCount = curatedTotalCount;
-            } else {
-                allItems.addAll(customItems);
-                this.totalFlagsCount = customKeysSet.size();
-            }
+            allItems.addAll(customItems);
+            this.totalFlagsCount = customKeysSet.size();
         }
 
         private void updateSubtitleText(int flagsShown, int totalMatched) {
             if (totalFlagsCount == 0) {
                 emptyContainer.setVisibility(View.VISIBLE);
-                renderEmptySlate(activity, emptyContainer, density, theme, () -> {
-                    PhotoFlagsRegistry.applyCuratedDefaults(prefs);
-                    prefs.edit().putBoolean("_presets_loaded", true).apply();
-                    reloadData();
-                    Toast.makeText(activity, "Loaded " + PhotoFlagsRegistry.CURATED_FLAGS.size() + " Morphe presets!", Toast.LENGTH_SHORT).show();
-                });
-                tvSub.setText("0 Flags Configured");
+                renderEmptySlate(activity, emptyContainer, density, theme, null);
+                tvSub.setText("0 Custom Flags");
             } else if (!currentFilterQuery.isEmpty() && totalMatched == 0) {
                 emptyContainer.setVisibility(View.VISIBLE);
                 renderEmptyMessage(activity, emptyContainer, "No flags matched \"" + currentFilterQuery + "\"", density, theme);
@@ -1694,11 +1636,14 @@ public final class PhenotypeFlagManager {
             layout.addView(tvMsg);
 
             createM3ActionDialog(activity, "Clear All Custom Flags?", layout, "Clear all", () -> {
-                PhenotypeSeedData.restoreOfficialFlags(activity, prefs, customKeysSet);
-                prefs.edit().remove(CUSTOM_FLAGS_KEY).apply();
-                selectedTab = TAB_CURATED;
+                SharedPreferences.Editor ed = prefs.edit();
+                for (String ck : customKeysSet) {
+                    ed.remove(ck);
+                }
+                ed.remove(CUSTOM_FLAGS_KEY).apply();
+                selectedTab = TAB_CUSTOM;
                 reloadData();
-                Toast.makeText(activity, "Reverted custom flags to official baseline", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "Cleared custom flag overrides", Toast.LENGTH_SHORT).show();
             }, true).show();
         }
 
@@ -1718,12 +1663,11 @@ public final class PhenotypeFlagManager {
             layout.addView(tvMsg);
 
             createM3ActionDialog(activity, "Delete Custom Flag?", layout, "Delete", () -> {
-                PhenotypeSeedData.restoreOfficialFlags(activity, prefs, Collections.singleton(key));
                 Set<String> set = new HashSet<>(prefs.getStringSet(CUSTOM_FLAGS_KEY, Collections.emptySet()));
                 set.remove(key);
-                prefs.edit().putStringSet(CUSTOM_FLAGS_KEY, set).apply();
+                prefs.edit().remove(key).putStringSet(CUSTOM_FLAGS_KEY, set).apply();
                 reloadData();
-                Toast.makeText(activity, "Reverted to official baseline: " + key, Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity, "Deleted custom override: " + key, Toast.LENGTH_SHORT).show();
             }, true).show();
         }
 
@@ -2291,16 +2235,10 @@ public final class PhenotypeFlagManager {
         titleCol.setLayoutParams(titleLp);
 
         TextView tvTitle = new TextView(activity);
-        tvTitle.setText("Photos Flags");
+        tvTitle.setText("Custom Flags");
         tvTitle.setTextSize(17.5f);
         tvTitle.setTextColor(theme.textPrimary);
         tvTitle.setTypeface(null, Typeface.BOLD);
-        View.OnLongClickListener headerEasterEgg = v -> {
-            PhotosModelSeeder.showModelManagerDialog(activity);
-            return true;
-        };
-        tvTitle.setOnLongClickListener(headerEasterEgg);
-        titleCol.setOnLongClickListener(headerEasterEgg);
         titleCol.addView(tvTitle);
 
         TextView tvSub = new TextView(activity);
@@ -2698,7 +2636,7 @@ public final class PhenotypeFlagManager {
                 p2.rightMargin = gap;
             }
             btnDisableAllGlobal.setLayoutParams(p2);
-            if (customCount == 0) {
+            if (curatedCount == 0 || customCount == 0) {
                 tabBar.setVisibility(View.GONE);
             } else {
                 tabBar.setVisibility(View.VISIBLE);
@@ -2869,7 +2807,7 @@ public final class PhenotypeFlagManager {
         box.addView(iconCircle);
 
         TextView title = new TextView(activity);
-        title.setText("No Flags Configured");
+        title.setText("No Custom Flags");
         title.setTextSize(16);
         title.setTextColor(theme.textPrimary);
         title.setTypeface(null, Typeface.BOLD);
@@ -2878,7 +2816,7 @@ public final class PhenotypeFlagManager {
         box.addView(title);
 
         TextView desc = new TextView(activity);
-        desc.setText("Google Photos is running in stock mode.\nLoad Morphe presets or tap + to add a custom flag.");
+        desc.setText("Google Photos is using native MicroG-RE flags.\nTap + to add a custom override if needed.");
         desc.setTextSize(13);
         desc.setTextColor(theme.textSecondary);
         desc.setGravity(Gravity.CENTER);

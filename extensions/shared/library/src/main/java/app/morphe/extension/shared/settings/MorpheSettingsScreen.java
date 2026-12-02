@@ -45,7 +45,6 @@ import app.morphe.extension.shared.patches.LocalCreationDownloader;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
-import app.morphe.extension.shared.patches.PhotosModelSeeder;
 import app.morphe.extension.shared.patches.PhotosOnlyBackupFilter;
 import app.morphe.extension.shared.patches.PhotosTimelineFilter;
 import app.morphe.extension.shared.patches.flags.PhotoFlagsRegistry;
@@ -271,7 +270,7 @@ public final class MorpheSettingsScreen {
         TextView ovDesc = new TextView(activity);
         ovDesc.setText(activeOverrides > 0
                 ? activeOverrides + " custom overrides • Native MicroG-RE sync active"
-                : "Native MicroG-RE sync active • Optional presets available");
+                : "Native MicroG-RE sync active");
         ovDesc.setTextSize(12.5f);
         ovDesc.setTextColor(theme.textSecondary);
         ovTextCol.addView(ovDesc);
@@ -298,7 +297,6 @@ public final class MorpheSettingsScreen {
                 "Bar: " + FloatingTabBarHelper.getModeChipName(activity)));
         chipsRow.addView(createMiniChip(activity, density, theme, "Overrides: " + activeOverrides));
         chipsRow.addView(createMiniChip(activity, density, theme, "Toolkit: Ready"));
-        chipsRow.addView(createMiniChip(activity, density, theme, "On-Device AI: OK"));
 
         chipsScroll.addView(chipsRow);
         overviewCard.addView(chipsScroll);
@@ -370,21 +368,12 @@ public final class MorpheSettingsScreen {
         flagsGroup.addView(createPreferenceItem(activity, density, theme,
                 "quantum_gm_ic_tune_vd_theme_24",
                 MaterialVectorDrawable.TYPE_TUNE,
-                "In-App Flag Manager",
-                "Search, filter, toggle experimental redesigns and feature flags",
+                "Custom Flag Manager",
+                "Add, edit, import or export custom flag overrides",
                 () -> {
                     if (isDialog && onBack != null) onBack.run();
                     PhenotypeFlagManager.showFlagManagerDialog(activity);
                 }));
-
-        flagsGroup.addView(createItemDivider(activity, density, theme));
-
-        flagsGroup.addView(createPreferenceItem(activity, density, theme,
-                "quantum_gm_ic_auto_awesome_vd_theme_24",
-                MaterialVectorDrawable.TYPE_PRESETS,
-                "Curated Presets",
-                "Apply recommended configurations (Ultra Pixel, Modern UI)",
-                () -> PhenotypeFlagManager.showCuratedPresetsDialog(activity, null)));
 
         flagsGroup.addView(createItemDivider(activity, density, theme));
 
@@ -427,24 +416,6 @@ public final class MorpheSettingsScreen {
                 }));
 
         content.addView(toolkitGroup);
-
-        // ─────────────────────────────────────────────────────────────────────
-        // 4. On-Device AI & ML Models
-        // ─────────────────────────────────────────────────────────────────────
-        content.addView(createSectionHeader(activity, density, theme, "On-Device AI & Models"));
-        LinearLayout aiGroup = createCardContainer(activity, density, theme);
-
-        aiGroup.addView(createPreferenceItem(activity, density, theme,
-                "quantum_gm_ic_cloud_download_vd_theme_24",
-                MaterialVectorDrawable.TYPE_DOWNLOAD,
-                "AI & ML Model Manager",
-                "Inspect, seed and verify Gemini Nano, Magic Eraser, and segmentation assets",
-                () -> {
-                    if (isDialog && onBack != null) onBack.run();
-                    PhotosModelSeeder.showModelManagerDialog(activity);
-                }));
-
-        content.addView(aiGroup);
 
         // ─────────────────────────────────────────────────────────────────────
         // 5. Diagnostics & Logging
@@ -819,9 +790,8 @@ public final class MorpheSettingsScreen {
     }
 
     private static void showResetFlagsDialog(Activity activity, Runnable onBack, Theme theme) {
-        String msg = "All Morphe custom overrides and curated presets will be cleared.\n\n" +
+        String msg = "All Morphe custom flag overrides will be cleared.\n\n" +
                 "• Keeps your native MicroG-RE Phenotype snapshot intact.\n" +
-                "• You can reload recommended presets anytime.\n" +
                 "• Requires restarting Google Photos to take effect.";
         PhenotypeFlagManager.createM3MessageDialog(
                 activity,

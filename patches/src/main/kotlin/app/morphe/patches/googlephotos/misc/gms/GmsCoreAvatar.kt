@@ -48,7 +48,7 @@ internal fun BytecodePatchContext.applyGmsCoreAvatar() {
             mutableInit5.addInstructions(
                 insertIndex,
                 """
-                invoke-static {p1}, Lapp/morphe/extension/shared/patches/GooglePhotosAccountAvatar;->isBlueRingEnabled(Landroid/content/Context;)Z
+                invoke-static {p1}, Lapp/morphe/extension/shared/patches/BentoDecorationPatch;->isBlueRingEnabled(Landroid/content/Context;)Z
                 move-result p5
                 """.trimIndent(),
             )
@@ -81,7 +81,7 @@ internal fun BytecodePatchContext.applyGmsCoreAvatar() {
                         mutableCsya.addInstructions(
                             0,
                             """
-                            invoke-static {p0}, Lapp/morphe/extension/shared/patches/GooglePhotosAccountAvatar;->isBlueRingEnabled(Landroid/content/Context;)Z
+                            invoke-static {p0}, Lapp/morphe/extension/shared/patches/BentoDecorationPatch;->isBlueRingEnabled(Landroid/content/Context;)Z
                             move-result v0
                             return v0
                             """.trimIndent(),
