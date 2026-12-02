@@ -4,13 +4,12 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.util.Set;
 import app.morphe.extension.shared.Logger;
-import app.morphe.extension.shared.patches.flags.PhotoFlagsRegistry;
 
 /**
- * Curated Morphe Phenotype helper for native MicroG-RE builds.
+ * Phenotype helper for native MicroG-RE builds.
  * Baseline Phenotype flags and snapshot tokens are served organically by MicroG-RE;
- * this helper only removes explicit custom overrides on reset and applies newly added
- * curated Morphe feature flags once per curated version without forging snapshot tokens.
+ * startup auto-seeding is disabled so stock MicroG-RE server values apply unmodified
+ * unless the user explicitly enables custom overrides or Curated Presets in Settings.
  */
 public final class PhenotypeSeedData {
 
@@ -38,24 +37,7 @@ public final class PhenotypeSeedData {
     }
 
     public static void ensureSeeded(Context context) {
-        if (context == null) return;
-        SharedPreferences seedPrefs = context.getSharedPreferences("morphe_seed_meta", Context.MODE_PRIVATE);
-        int seededCuratedVersion = seedPrefs.getInt("seeded_curated_version", 0);
-        int currentCuratedVersion = PhotoFlagsRegistry.CURATED_VERSION;
-        if (seededCuratedVersion >= currentCuratedVersion) {
-            return;
-        }
-
-        SharedPreferences phenoPrefs = context.getSharedPreferences(
-            "com.google.android.apps.photos.phenotype", Context.MODE_PRIVATE);
-        int added = PhotoFlagsRegistry.applyCuratedDefaultsSince(phenoPrefs, seededCuratedVersion);
-        seedPrefs.edit()
-            .putInt("seeded_curated_version", currentCuratedVersion)
-            .commit();
-
-        final int finalAdded = added;
-        Logger.printInfo(() -> "PhenotypeSeedData: Applied " + finalAdded + " curated Morphe flags (v" +
-            seededCuratedVersion + " -> v" + currentCuratedVersion + "); baseline served by MicroG-RE");
+        // No-op: MicroG-RE syncs and commits Phenotype flags natively on startup.
     }
 
     public static void syncActiveAccount(Context context) {

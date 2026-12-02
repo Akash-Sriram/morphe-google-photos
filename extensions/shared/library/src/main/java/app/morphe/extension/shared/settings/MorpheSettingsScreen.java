@@ -32,7 +32,9 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -260,16 +262,16 @@ public final class MorpheSettingsScreen {
         SharedPreferences prefs = PhenotypeFlagManager.getPrefs(activity);
         int activeOverrides = 0;
         try {
-            Map<String, ?> all = prefs.getAll();
-            for (String k : all.keySet()) {
-                if (!k.startsWith("_")) activeOverrides++;
+            Set<String> customKeys = prefs.getStringSet(PhenotypeFlagManager.CUSTOM_FLAGS_KEY, Collections.emptySet());
+            if (customKeys != null) {
+                activeOverrides = customKeys.size();
             }
         } catch (Throwable ignored) {}
 
         TextView ovDesc = new TextView(activity);
-        ovDesc.setText(activeOverrides > 0 
-                ? activeOverrides + " active feature overrides • All systems active" 
-                : "Stock mode • Recommended presets available");
+        ovDesc.setText(activeOverrides > 0
+                ? activeOverrides + " custom overrides • Native MicroG-RE sync active"
+                : "Native MicroG-RE sync active • Optional presets available");
         ovDesc.setTextSize(12.5f);
         ovDesc.setTextColor(theme.textSecondary);
         ovTextCol.addView(ovDesc);
@@ -294,7 +296,7 @@ public final class MorpheSettingsScreen {
                 "Backup: " + DeviceSpoofHelper.getProfileChipName()));
         chipsRow.addView(createMiniChip(activity, density, theme,
                 "Bar: " + FloatingTabBarHelper.getModeChipName(activity)));
-        chipsRow.addView(createMiniChip(activity, density, theme, "Flags: " + activeOverrides + " active"));
+        chipsRow.addView(createMiniChip(activity, density, theme, "Overrides: " + activeOverrides));
         chipsRow.addView(createMiniChip(activity, density, theme, "Toolkit: Ready"));
         chipsRow.addView(createMiniChip(activity, density, theme, "On-Device AI: OK"));
 
@@ -389,8 +391,8 @@ public final class MorpheSettingsScreen {
         flagsGroup.addView(createPreferenceItem(activity, density, theme,
                 "quantum_gm_ic_restore_vd_theme_24",
                 MaterialVectorDrawable.TYPE_RESTART,
-                "Reset All Flag Overrides",
-                "Clear custom phenotype flags and restore stock app defaults",
+                "Reset Custom Flag Overrides",
+                "Clear custom Morphe overrides and let MicroG-RE sync stock flags",
                 (theme.isDark ? 0xFFFFB4AB : 0xFFBA1A1A),
                 () -> showResetFlagsDialog(activity, onBack, theme)));
 
@@ -817,8 +819,8 @@ public final class MorpheSettingsScreen {
     }
 
     private static void showResetFlagsDialog(Activity activity, Runnable onBack, Theme theme) {
-        String msg = "All stored phenotype overrides will be cleared.\n\n" +
-                "• Reverts to clean stock Google Photos behavior.\n" +
+        String msg = "All Morphe custom overrides and curated presets will be cleared.\n\n" +
+                "• Keeps your native MicroG-RE Phenotype snapshot intact.\n" +
                 "• You can reload recommended presets anytime.\n" +
                 "• Requires restarting Google Photos to take effect.";
         PhenotypeFlagManager.createM3MessageDialog(

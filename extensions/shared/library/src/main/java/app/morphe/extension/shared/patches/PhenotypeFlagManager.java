@@ -1560,7 +1560,6 @@ public final class PhenotypeFlagManager {
                 renderEmptySlate(activity, emptyContainer, density, theme, () -> {
                     PhotoFlagsRegistry.applyCuratedDefaults(prefs);
                     prefs.edit().putBoolean("_presets_loaded", true).apply();
-                    GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
                     reloadData();
                     Toast.makeText(activity, "Loaded " + PhotoFlagsRegistry.CURATED_FLAGS.size() + " Morphe presets!", Toast.LENGTH_SHORT).show();
                 });
@@ -1920,7 +1919,6 @@ public final class PhenotypeFlagManager {
                             }
                         }
                         edit.apply();
-                        GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
                         reloadData();
                         Toast.makeText(activity, (targetState ? "Enabled " : "Disabled ") + totalInCat + " flags in " + cat, Toast.LENGTH_SHORT).show();
                     });
@@ -2116,9 +2114,6 @@ public final class PhenotypeFlagManager {
                         activeFlagsCount++;
                     } else {
                         activeFlagsCount = Math.max(0, activeFlagsCount - 1);
-                    }
-                    if ("45781251".equals(item.getKey()) || "45531621".equals(item.getKey()) || "45531625".equals(item.getKey())) {
-                        GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
                     }
                     updateSubtitleText();
                     notifyDataSetChanged();
@@ -2521,7 +2516,6 @@ public final class PhenotypeFlagManager {
 
         btnApply.setOnClickListener(v -> {
             dialog.dismiss();
-            GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
             restartApp(activity);
         });
         bottomDock.addView(btnApply);
@@ -2612,7 +2606,6 @@ public final class PhenotypeFlagManager {
                     }
                 }
                 edit.apply();
-                GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
                 adapter.reloadData();
                 Toast.makeText(activity, "Enabled " + count + " flags! Tap 'Apply and restart' to apply.", Toast.LENGTH_SHORT).show();
             }).show();
@@ -2670,7 +2663,6 @@ public final class PhenotypeFlagManager {
                     }
                 }
                 edit.apply();
-                GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
                 adapter.reloadData();
                 Toast.makeText(activity, "Disabled " + count + " flags! Tap 'Apply and restart' to apply.", Toast.LENGTH_SHORT).show();
             }).show();
@@ -2973,7 +2965,6 @@ public final class PhenotypeFlagManager {
         createM3ActionDialog(activity, "Load Recommended Presets", msgLayout, "Apply presets", () -> {
             PhotoFlagsRegistry.applyCuratedDefaults(prefs);
             prefs.edit().putBoolean("_presets_loaded", true).apply();
-            GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
             if (onComplete != null) onComplete.run();
             Toast.makeText(activity, "Loaded " + PhotoFlagsRegistry.CURATED_FLAGS.size() + " Morphe presets! Restart to take effect.", Toast.LENGTH_LONG).show();
         }).show();
@@ -2981,27 +2972,21 @@ public final class PhenotypeFlagManager {
 
     public static void resetAllFlags(Activity activity, Runnable onComplete) {
         SharedPreferences prefs = getPrefs(activity);
-        prefs.edit().clear().putBoolean("_presets_loaded", false).commit();
-        PhenotypeSeedData.restoreOfficialFlags(activity, prefs);
-        GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
-        try {
-            File sharedDir = new File(activity.getFilesDir(), "phenotype/shared");
-            if (sharedDir.exists()) {
-                File[] fList = sharedDir.listFiles();
-                if (fList != null) {
-                    for (File f : fList) f.delete();
+        SharedPreferences.Editor editor = prefs.edit();
+        Set<String> customKeys = prefs.getStringSet(CUSTOM_FLAGS_KEY, Collections.emptySet());
+        if (customKeys != null) {
+            for (String key : customKeys) {
+                if (key != null && !key.isEmpty()) {
+                    editor.remove(key);
                 }
             }
-            File phenoDir = new File(activity.getFilesDir(), "phenotype");
-            if (phenoDir.exists()) {
-                File[] pList = phenoDir.listFiles();
-                if (pList != null) {
-                    for (File f : pList) {
-                        if (f.isFile()) f.delete();
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
+        }
+        for (CuratedFlag flag : PhotoFlagsRegistry.CURATED_FLAGS) {
+            editor.remove(flag.key);
+        }
+        editor.remove(CUSTOM_FLAGS_KEY);
+        editor.putBoolean("_presets_loaded", false);
+        editor.commit();
         if (onComplete != null) onComplete.run();
     }
 
@@ -3665,7 +3650,6 @@ public final class PhenotypeFlagManager {
             }
 
             editor.putStringSet(CUSTOM_FLAGS_KEY, customKeys).apply();
-            GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
         } catch (Exception e) {
             Logger.printException(() -> "Streaming import failed", e);
         }
@@ -3883,9 +3867,6 @@ public final class PhenotypeFlagManager {
                     ed.putStringSet(CUSTOM_FLAGS_KEY, custom);
                 }
                 ed.apply();
-                if ("45781251".equals(k) || "45531621".equals(k) || "45531625".equals(k)) {
-                    GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
-                }
                 Toast.makeText(activity, "✓ Saved custom flag (" + typeNames[selectedType[0]] + ")", Toast.LENGTH_SHORT).show();
                 onRefresh.run();
             }
@@ -3950,9 +3931,6 @@ public final class PhenotypeFlagManager {
                     ed.putString(key, v);
                 }
                 ed.apply();
-                if ("45781251".equals(key) || "45531621".equals(key) || "45531625".equals(key)) {
-                    GooglePhotosAccountAvatar.syncOneGoogleFlags(activity);
-                }
                 Toast.makeText(activity, "Updated " + title, Toast.LENGTH_SHORT).show();
                 onRefresh.run();
             }
