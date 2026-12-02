@@ -27,7 +27,9 @@
 * `8.1.0.1023737660` *(Experimental)*
 * `8.2.0.1023899193` *(Experimental)*
 * `8.2.0.1026567706` *(Experimental)*
-* `8.2.1.1030128190` *(Experimental Latest)*
+* `8.2.1.1030128190` *(Experimental)*
+* `8.2.1.1030301731` *(Experimental)*
+* `8.3.0.1032258758` *(Experimental Latest)*
 
 </details>
 
