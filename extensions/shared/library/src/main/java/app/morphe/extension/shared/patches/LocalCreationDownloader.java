@@ -476,12 +476,20 @@ public class LocalCreationDownloader {
         }
     }
 
+    // Patch-time bound MFY status symbols (rewritten by DCIMAndBackupControlPatch via returnEarly)
+    private static String getBoundStatusInterfaceClass() { return ""; }
+    private static String getBoundSavedStatusClass() { return ""; }
+    private static String getBoundSavedStatusField() { return "a"; }
+    private static String getBoundSavingStatusClass() { return ""; }
+    private static String getBoundSavingStatusField() { return "a"; }
+
     private static volatile boolean sStatusInterfaceResolved = false;
     private static Class<?> sCachedStatusInterface = null;
 
     private static Class<?> getStatusInterface(ClassLoader cl) {
         if (sStatusInterfaceResolved) return sCachedStatusInterface;
-        String[] interfaceCandidates = new String[]{"tac", "slm", "soc"};
+        List<String> interfaceCandidates = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                getBoundStatusInterfaceClass(), "tac", "ssf", "slm", "soc");
         for (String ifaceName : interfaceCandidates) {
             try {
                 sCachedStatusInterface = Class.forName(ifaceName, true, cl);
@@ -496,14 +504,16 @@ public class LocalCreationDownloader {
         ClassLoader cl = LocalCreationDownloader.class.getClassLoader();
         Class<?> statusInterface = getStatusInterface(cl);
         if (saved) {
-            // sob.a / sll.a / tab.a represents Saved
-            String[] savedClasses = new String[]{"tab", "sob", "sll"};
+            List<String> savedClasses = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                    getBoundSavedStatusClass(), "tab", "sse", "sob", "sll");
+            String fieldName = getBoundSavedStatusField();
+            if (fieldName == null || fieldName.isEmpty()) fieldName = "a";
             for (String clsName : savedClasses) {
                 try {
                     Class<?> cls = Class.forName(clsName, true, cl);
                     if (android.os.Parcelable.class.isAssignableFrom(cls) &&
                             (statusInterface == null || statusInterface.isAssignableFrom(cls))) {
-                        Field f = cls.getDeclaredField("a");
+                        Field f = cls.getDeclaredField(fieldName);
                         f.setAccessible(true);
                         Object val = f.get(null);
                         if (val != null) return val;
@@ -511,14 +521,16 @@ public class LocalCreationDownloader {
                 } catch (Throwable ignored) {}
             }
         } else {
-            // soa.a / slk.a / taa.a represents Saving
-            String[] savingClasses = new String[]{"taa", "soa", "slk"};
+            List<String> savingClasses = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                    getBoundSavingStatusClass(), "taa", "ssd", "soa", "slk");
+            String fieldName = getBoundSavingStatusField();
+            if (fieldName == null || fieldName.isEmpty()) fieldName = "a";
             for (String clsName : savingClasses) {
                 try {
                     Class<?> cls = Class.forName(clsName, true, cl);
                     if (android.os.Parcelable.class.isAssignableFrom(cls) &&
                             (statusInterface == null || statusInterface.isAssignableFrom(cls))) {
-                        Field f = cls.getDeclaredField("a");
+                        Field f = cls.getDeclaredField(fieldName);
                         f.setAccessible(true);
                         Object val = f.get(null);
                         if (val != null) return val;
@@ -1893,11 +1905,13 @@ public class LocalCreationDownloader {
         if (context == null || tempFile == null) return false;
         try {
             Class<?> glideClass = null;
-            try {
-                glideClass = Class.forName("mdm");
-            } catch (Throwable t) {
+            List<String> glideCandidates = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                    app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getGlideSingletonClass(),
+                    "mdm", "com.bumptech.glide.Glide");
+            for (String gName : glideCandidates) {
                 try {
-                    glideClass = Class.forName("com.bumptech.glide.Glide");
+                    glideClass = Class.forName(gName);
+                    if (glideClass != null) break;
                 } catch (Throwable ignored) {}
             }
             if (glideClass == null) {
@@ -2319,8 +2333,11 @@ public class LocalCreationDownloader {
     }
 
     private static Uri resolveMediaUri(Context context, Object mediaItem) {
-        // Attempt 1: Photos DI Binder (cbar / bzoq / bzeq / ahug) with MediaUriProvider (woq / wor / wma / wmb / wiy / wiz)
-        String[] binderClasses = {"cbar", "bzoq", "bzeq", "ahug"};
+        // Attempt 1: Photos DI Binder (patch-time bound ServiceLocator first) with MediaUriProvider
+        List<String> binderClasses = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
+                "cdhf", "cdgr", "cbar", "bzoq", "bzeq", "ahug");
+        String boundLocatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
         String[] providerClasses = {"woq", "wor", "wma", "wmb", "wiy", "wiz"};
         String[] qualityClasses = {"wop", "wlz", "wiw"};
 
@@ -2332,11 +2349,19 @@ public class LocalCreationDownloader {
                         Class<?> provCls = Class.forName(provName);
                         Object provider = null;
 
-                        // Try static method e(Context, Class) on binder
-                        try {
-                            Method eMethod = binderCls.getMethod("e", Context.class, Class.class);
-                            provider = eMethod.invoke(null, context, provCls);
-                        } catch (Throwable ignored) {}
+                        // Try patch-time bound static method first, then fallback e/i/b
+                        if (boundLocatorMethod != null && !boundLocatorMethod.isEmpty()) {
+                            try {
+                                Method bm = binderCls.getMethod(boundLocatorMethod, Context.class, Class.class);
+                                provider = bm.invoke(null, context, provCls);
+                            } catch (Throwable ignored) {}
+                        }
+                        if (provider == null) {
+                            try {
+                                Method eMethod = binderCls.getMethod("e", Context.class, Class.class);
+                                provider = eMethod.invoke(null, context, provCls);
+                            } catch (Throwable ignored) {}
+                        }
 
                         // Try static method i(Context, Class) on binder
                         if (provider == null) {

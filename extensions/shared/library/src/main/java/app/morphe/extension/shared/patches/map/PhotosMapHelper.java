@@ -48,7 +48,71 @@ public class PhotosMapHelper {
     private static final AtomicBoolean sInitialSelectionCleared = new AtomicBoolean(false);
 
     private static volatile Class<?> sCachedCameraUpdateFactoryClass = null;
+    private static volatile Method sCachedCameraUpdateZoomMethod = null;
     private static final AtomicBoolean sDumpedGoogleMapImplFields = new AtomicBoolean(false);
+
+    // Patch-time bound symbols (rewritten by GmsCoreMaps via returnEarly)
+    private static String getBoundMixinContextField() { return ""; }
+    private static String getBoundMixinFabField() { return "m"; }
+    private static String getBoundMixinFocusedField() { return "h"; }
+    private static String getBoundMixinPendingField() { return "j"; }
+    private static String getBoundMixinMapField() { return ""; }
+    private static String getBoundMixinTintMethod() { return "b"; }
+    private static String getBoundMapSetMyLocationMethod() { return "f"; }
+    private static String getBoundCameraUpdateFactoryClass() { return ""; }
+    private static String getBoundCameraUpdateZoomMethod() { return ""; }
+
+    private static volatile Class<?> sCachedMixinClass;
+    private static volatile java.lang.reflect.Field sMixinContextField;
+    private static volatile java.lang.reflect.Field sMixinFabField;
+    private static volatile java.lang.reflect.Field sMixinFocusedField;
+    private static volatile java.lang.reflect.Field sMixinPendingField;
+    private static volatile java.lang.reflect.Field sMixinMapField;
+    private static volatile Method sMixinTintMethod;
+
+    private static void ensureMixinReflection(Class<?> clazz) {
+        if (sCachedMixinClass == clazz) return;
+        java.lang.reflect.Field ctxF = null, fabF = null, focF = null, pendF = null, mapF = null;
+        Method tintM = null;
+        String ctxName = getBoundMixinContextField();
+        if (ctxName != null && !ctxName.isEmpty()) {
+            try { ctxF = clazz.getDeclaredField(ctxName); ctxF.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        if (ctxF == null) {
+            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
+                if (Context.class.isAssignableFrom(f.getType())) {
+                    f.setAccessible(true); ctxF = f; break;
+                }
+            }
+        }
+        String fabName = getBoundMixinFabField();
+        if (fabName != null && !fabName.isEmpty()) {
+            try { fabF = clazz.getDeclaredField(fabName); fabF.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        String focName = getBoundMixinFocusedField();
+        if (focName != null && !focName.isEmpty()) {
+            try { focF = clazz.getDeclaredField(focName); focF.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        String pendName = getBoundMixinPendingField();
+        if (pendName != null && !pendName.isEmpty()) {
+            try { pendF = clazz.getDeclaredField(pendName); pendF.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        String mapName = getBoundMixinMapField();
+        if (mapName != null && !mapName.isEmpty()) {
+            try { mapF = clazz.getDeclaredField(mapName); mapF.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        String tintName = getBoundMixinTintMethod();
+        if (tintName != null && !tintName.isEmpty()) {
+            try { tintM = clazz.getDeclaredMethod(tintName, boolean.class); tintM.setAccessible(true); } catch (Throwable ignored) {}
+        }
+        sMixinContextField = ctxF;
+        sMixinFabField = fabF;
+        sMixinFocusedField = focF;
+        sMixinPendingField = pendF;
+        sMixinMapField = mapF;
+        sMixinTintMethod = tintM;
+        sCachedMixinClass = clazz;
+    }
 
     private static final android.os.Handler sCameraIdleHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private static final Runnable sCameraIdleRunnable = () -> doTriggerGmsCameraIdle();
@@ -444,13 +508,10 @@ public class PhotosMapHelper {
         try {
             SafeLog.d("MorpheLocation", "handleCurrentLocation triggered with: " + currentLocMixinObj.getClass().getName());
             Class<?> clazz = currentLocMixinObj.getClass();
+            ensureMixinReflection(clazz);
             Context context = null;
-            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
-                if (Context.class.isAssignableFrom(f.getType())) {
-                    f.setAccessible(true);
-                    context = (Context) f.get(currentLocMixinObj);
-                    break;
-                }
+            if (sMixinContextField != null) {
+                try { context = (Context) sMixinContextField.get(currentLocMixinObj); } catch (Throwable ignored) {}
             }
             if (context == null) {
                 SafeLog.e("MorpheLocation", "Context not found on mixin");
@@ -553,22 +614,11 @@ public class PhotosMapHelper {
                 sMapExploreController = findMapExploreController(currentLocMixinObj);
             }
 
-            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
-                if (f.getType() == boolean.class && f.getName().equals("j")) {
-                    try {
-                        f.setAccessible(true);
-                        f.setBoolean(finalMixin, false);
-                    } catch (Exception ignored) {}
-                }
+            if (sMixinPendingField != null) {
+                try { sMixinPendingField.setBoolean(finalMixin, false); } catch (Throwable ignored) {}
             }
-
-            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
-                if (f.getType() == boolean.class && f.getName().equals("h")) {
-                    try {
-                        f.setAccessible(true);
-                        f.setBoolean(finalMixin, false);
-                    } catch (Exception ignored) {}
-                }
+            if (sMixinFocusedField != null) {
+                try { sMixinFocusedField.setBoolean(finalMixin, false); } catch (Throwable ignored) {}
             }
 
             final AtomicBoolean cameraAnimated = new AtomicBoolean(false);
@@ -599,12 +649,11 @@ public class PhotosMapHelper {
                             setMyLocationEnabled(mapBinder, true);
                         }
                         try {
-                            for (Method m : mapObj.getClass().getMethods()) {
-                                if (m.getName().equals("f") && m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == boolean.class) {
-                                    m.invoke(mapObj, true);
-                                    SafeLog.d("MorpheLocation", "Invoked map.f(true)");
-                                    break;
-                                }
+                            String setMyLocName = getBoundMapSetMyLocationMethod();
+                            if (setMyLocName != null && !setMyLocName.isEmpty()) {
+                                Method m = mapObj.getClass().getMethod(setMyLocName, boolean.class);
+                                m.invoke(mapObj, true);
+                                SafeLog.d("MorpheLocation", "Invoked map." + setMyLocName + "(true)");
                             }
                         } catch (Throwable ignored) {}
 
@@ -668,40 +717,28 @@ public class PhotosMapHelper {
                             sCameraIdleHandler.removeCallbacks(sCameraIdleRunnable);
                             sCameraIdleHandler.postDelayed(sCameraIdleRunnable, 600);
 
-                            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
-                                if (f.getType() == boolean.class && f.getName().equals("h")) {
-                                    try {
-                                        f.setAccessible(true);
-                                        f.setBoolean(finalMixin, true);
-                                    } catch (Throwable ignored) {}
-                                }
+                            if (sMixinFocusedField != null) {
+                                try { sMixinFocusedField.setBoolean(finalMixin, true); } catch (Throwable ignored) {}
                             }
 
-                            for (Method m : clazz.getDeclaredMethods()) {
-                                if (m.getName().equals("b") && m.getParameterTypes().length == 1 && m.getParameterTypes()[0] == boolean.class) {
-                                    try {
-                                        m.setAccessible(true);
-                                        m.invoke(finalMixin, true);
-                                        SafeLog.d("MorpheLocation", "Invoked mixin.b(true)");
-                                    } catch (Throwable ignored) {}
-                                    break;
-                                }
+                            if (sMixinTintMethod != null) {
+                                try {
+                                    sMixinTintMethod.invoke(finalMixin, true);
+                                    SafeLog.d("MorpheLocation", "Invoked mixin." + sMixinTintMethod.getName() + "(true)");
+                                } catch (Throwable ignored) {}
                             }
 
-                            for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
-                                if (f.getName().equals("m")) {
-                                    try {
-                                        f.setAccessible(true);
-                                        Object fab = f.get(finalMixin);
-                                        if (fab instanceof android.widget.ImageView) {
-                                            android.widget.ImageView fabView = (android.widget.ImageView) fab;
-                                            if (fabView.getDrawable() != null) {
-                                                fabView.getDrawable().mutate().setTint(0xFF1A73E8);
-                                                SafeLog.d("MorpheLocation", "Directly tinted FAB drawable to active blue");
-                                            }
+                            if (sMixinFabField != null) {
+                                try {
+                                    Object fab = sMixinFabField.get(finalMixin);
+                                    if (fab instanceof android.widget.ImageView) {
+                                        android.widget.ImageView fabView = (android.widget.ImageView) fab;
+                                        if (fabView.getDrawable() != null) {
+                                            fabView.getDrawable().mutate().setTint(0xFF1A73E8);
+                                            SafeLog.d("MorpheLocation", "Directly tinted FAB drawable to active blue");
                                         }
-                                    } catch (Throwable ignored) {}
-                                }
+                                    }
+                                } catch (Throwable ignored) {}
                             }
 
                             new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
@@ -1057,6 +1094,13 @@ public class PhotosMapHelper {
     private static Object findMapObject(Object mixin) {
         if (mixin == null) return null;
         Class<?> clazz = mixin.getClass();
+        ensureMixinReflection(clazz);
+        if (sMixinMapField != null) {
+            try {
+                Object boundMap = sMixinMapField.get(mixin);
+                if (boundMap != null) return boundMap;
+            } catch (Throwable ignored) {}
+        }
         for (java.lang.reflect.Field f : clazz.getDeclaredFields()) {
             try {
                 f.setAccessible(true);
@@ -1086,6 +1130,30 @@ public class PhotosMapHelper {
     private static Object createCameraUpdate(ClassLoader cl, Object latLng, float zoom) {
         if (latLng == null) return null;
         Class<?> latLngClass = latLng.getClass();
+
+        if (sCachedCameraUpdateZoomMethod != null) {
+            try {
+                Object cu = sCachedCameraUpdateZoomMethod.invoke(null, latLng, zoom);
+                if (cu != null) return cu;
+            } catch (Throwable ignored) {}
+        }
+
+        // Fast path: patch-time bound CameraUpdateFactory class + zoom method (avoids full DEX scan)
+        String boundClass = getBoundCameraUpdateFactoryClass();
+        String boundMethod = getBoundCameraUpdateZoomMethod();
+        if (boundClass != null && !boundClass.isEmpty() && boundMethod != null && !boundMethod.isEmpty()) {
+            try {
+                Class<?> c = cl != null ? cl.loadClass(boundClass) : Class.forName(boundClass);
+                Method m = c.getMethod(boundMethod, latLngClass, float.class);
+                m.setAccessible(true);
+                Object cu = m.invoke(null, latLng, zoom);
+                if (cu != null) {
+                    sCachedCameraUpdateFactoryClass = c;
+                    sCachedCameraUpdateZoomMethod = m;
+                    return cu;
+                }
+            } catch (Throwable ignored) {}
+        }
 
         if (sCachedCameraUpdateFactoryClass != null) {
             Object cu = invokeCameraUpdateFactory(sCachedCameraUpdateFactoryClass, latLng, zoom, latLngClass);

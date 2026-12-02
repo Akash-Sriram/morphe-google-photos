@@ -4,6 +4,9 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.util.findMutableMethodOf
+import app.morphe.util.returnEarly
+import com.android.tools.smali.dexlib2.AccessFlags
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -12,6 +15,7 @@ import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreMaps() {
     // 1. Places Map photo grid scroll jump
@@ -140,10 +144,13 @@ internal fun BytecodePatchContext.applyGmsCoreMaps() {
         }
     }
 
-    // 4. CurrentLocationMixin hooks
-    val currentLocationClass = mutableClassDefBy(CurrentLocationMixinOnViewCreatedFingerprint.method.definingClass)
+    // 4. CurrentLocationMixin hooks & patch-time PhotosMapHelper symbol bindings
+    val currentLocationMethodOnViewCreated = CurrentLocationMixinOnViewCreatedFingerprint.method
+    val currentLocationClassDef = classDefBy(currentLocationMethodOnViewCreated.definingClass)
+    val currentLocationClass = mutableClassDefBy(currentLocationClassDef)
+
     val currentLocationMethodA = currentLocationClass.methods.first {
-        it.name == "a" && it.parameterTypes.isEmpty() && it.returnType == "V"
+        it.name != "<init>" && it.name != "<clinit>" && it.parameterTypes.isEmpty() && it.returnType == "V"
     }
     currentLocationMethodA.apply {
         addInstruction(
@@ -156,16 +163,98 @@ internal fun BytecodePatchContext.applyGmsCoreMaps() {
         )
     }
 
-    CurrentLocationMixinOnViewCreatedFingerprint.method.addInstruction(
+    currentLocationMethodOnViewCreated.addInstruction(
         0,
         "invoke-static {p0}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->initMapLocation(Ljava/lang/Object;)V",
     )
 
     val currentLocationMethodB = currentLocationClass.methods.first {
-        it.name == "b" && it.parameterTypes.toList() == listOf("Z") && it.returnType == "V"
+        it.name != "<init>" && it.parameterTypes.toList() == listOf("Z") && it.returnType == "V"
     }
     currentLocationMethodB.addInstruction(
         0,
         "invoke-static {p0, p1}, Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;->onCurrentLocationMixinTintUpdated(Ljava/lang/Object;Z)V",
+    )
+
+    // Bind CurrentLocationMixin, GoogleMap wrapper, and CameraUpdateFactory symbols at patch time
+    val mapHelperClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/map/PhotosMapHelper;")
+    fun bindMap(getterName: String, value: String?) {
+        if (!value.isNullOrEmpty()) {
+            mapHelperClass.methods.firstOrNull { it.name == getterName }?.returnEarly(value)
+        }
+    }
+
+    val mixinContextField = currentLocationClassDef.fields.firstOrNull {
+        it.type == "Landroid/content/Context;"
+    }?.name
+    val mixinFabField = currentLocationClassDef.fields.firstOrNull {
+        it.type.contains("FloatingActionButton") || it.type.contains("ImageView")
+    }?.name
+    val mixinFocusedField = currentLocationMethodB.implementation?.instructions?.firstNotNullOfOrNull { ins ->
+        if (ins.opcode == Opcode.IGET_BOOLEAN && ins is ReferenceInstruction) {
+            val fr = ins.reference as? FieldReference
+            if (fr?.definingClass == currentLocationClassDef.type) fr.name else null
+        } else null
+    }
+    val mixinMyLocField = currentLocationMethodOnViewCreated.implementation?.instructions?.firstNotNullOfOrNull { ins ->
+        if (ins.opcode == Opcode.IPUT_BOOLEAN && ins is ReferenceInstruction) {
+            val fr = ins.reference as? FieldReference
+            if (fr?.definingClass == currentLocationClassDef.type) fr.name else null
+        } else null
+    }
+    val mixinPendingField = currentLocationClassDef.fields.firstOrNull {
+        it.type == "Z" && it.name != mixinFocusedField && it.name != mixinMyLocField
+    }?.name
+
+    val saveStateMethod = currentLocationClassDef.methods.firstOrNull { m ->
+        m.parameterTypes.toList() == listOf("Landroid/os/Bundle;") &&
+            m.implementation?.instructions?.any { ins ->
+                (ins as? ReferenceInstruction)?.reference.let { it is StringReference && it.string == "state_current_location_focused" }
+            } == true
+    }
+    val mixinMapFieldRef = saveStateMethod?.implementation?.instructions?.firstNotNullOfOrNull { ins ->
+        if (ins.opcode == Opcode.IGET_OBJECT && ins is ReferenceInstruction) {
+            val fr = ins.reference as? FieldReference
+            if (fr?.definingClass == currentLocationClassDef.type && !fr.type.startsWith("Landroid/")) fr else null
+        } else null
+    }
+
+    val mapSetMyLocationMethod = mixinMapFieldRef?.type?.let { mapType ->
+        classDefByOrNull(mapType)?.methods?.firstOrNull { m ->
+            m.name != "<init>" && m.parameterTypes.toList() == listOf("Z") && m.returnType == "V"
+        }?.name
+    }
+
+    var camFactoryClassName: String? = null
+    var camFactoryZoomMethod: String? = null
+    classDefForEach { cd ->
+        if (camFactoryClassName != null) return@classDefForEach
+        if (cd.type.startsWith("Lapp/morphe/")) return@classDefForEach
+        for (m in cd.methods) {
+            if (AccessFlags.STATIC.isSet(m.accessFlags) &&
+                m.parameterTypes.size == 2 &&
+                m.parameterTypes[0].toString() == "Lcom/google/android/gms/maps/model/LatLng;" &&
+                m.parameterTypes[1].toString() == "F" &&
+                m.returnType.startsWith("L")
+            ) {
+                camFactoryClassName = cd.type.removePrefix("L").removeSuffix(";").replace('/', '.')
+                camFactoryZoomMethod = m.name
+                break
+            }
+        }
+    }
+
+    bindMap("getBoundMixinContextField", mixinContextField)
+    bindMap("getBoundMixinFabField", mixinFabField)
+    bindMap("getBoundMixinFocusedField", mixinFocusedField)
+    bindMap("getBoundMixinPendingField", mixinPendingField)
+    bindMap("getBoundMixinMapField", mixinMapFieldRef?.name)
+    bindMap("getBoundMixinTintMethod", currentLocationMethodB.name)
+    bindMap("getBoundMapSetMyLocationMethod", mapSetMyLocationMethod)
+    bindMap("getBoundCameraUpdateFactoryClass", camFactoryClassName)
+    bindMap("getBoundCameraUpdateZoomMethod", camFactoryZoomMethod)
+
+    Logger.getLogger("GmsCoreMaps").info(
+        "Bound PhotosMapHelper symbols (mixin=${currentLocationClassDef.type}, ctx=$mixinContextField, fab=$mixinFabField, focused=$mixinFocusedField, pending=$mixinPendingField, map=${mixinMapFieldRef?.name}, tint=${currentLocationMethodB.name}, setMyLoc=$mapSetMyLocationMethod, camFactory=$camFactoryClassName#$camFactoryZoomMethod)",
     )
 }

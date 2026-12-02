@@ -17,6 +17,7 @@ import app.morphe.util.findMutableMethodOf
 import app.morphe.util.getReference
 import app.morphe.util.indexOfFirstInstructionOrThrow
 import app.morphe.util.indexOfFirstStringInstructionOrThrow
+import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -26,6 +27,7 @@ import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import java.util.logging.Logger
 
 internal val dcimAndBackupControlPatch = bytecodePatch {
     dependsOn(sharedExtensionPatch)
@@ -388,49 +390,114 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
             }
         }
 
-        // 3. Fix Create tab save ClassCastException in koo.a
+        // 3. Fix Create tab save ClassCastException & dynamically bind MFY status classes
+        var resolvedStatusIfaceType: String? = null
         val createItemMethod = CreateItemUpdateFingerprint.methodOrNull
         if (createItemMethod != null) {
             val createItemClassDef = mutableClassDefBy(createItemMethod.definingClass)
             val mutableMethod = createItemClassDef.findMutableMethodOf(createItemMethod)
             val instructions = createItemMethod.implementation?.instructions?.toList() ?: emptyList()
 
-            // 1. Locate check-cast vX immediately preceding instance-of
+            // Identify the exact status interface & Saved status singleton structurally:
+            // CHECK_CAST <Iface> -> INSTANCE_OF <Saved> paired with CHECK_CAST <Iface> -> IGET_OBJECT <Tile>-><f>:<Iface>
+            val castToInstPairs = mutableMapOf<String, Pair<Int, String>>()
             for (idx in 0 until instructions.size - 1) {
                 val curr = instructions[idx]
                 val next = instructions[idx + 1]
                 if (curr.opcode == Opcode.CHECK_CAST && next.opcode == Opcode.INSTANCE_OF) {
-                    val nextTypeRef = (next as? ReferenceInstruction)?.reference as? TypeReference
-                    if (nextTypeRef?.type == "Lsll;" || nextTypeRef?.type == "Lsob;" || nextTypeRef?.type == "Lssf;" || nextTypeRef?.type == "Lsse;") {
-                        mutableMethod.replaceInstruction(idx, "nop")
+                    val castType = ((curr as? ReferenceInstruction)?.reference as? TypeReference)?.type
+                    val instType = ((next as? ReferenceInstruction)?.reference as? TypeReference)?.type
+                    if (castType != null && instType != null && castType != instType &&
+                        !castType.startsWith("Ljava/") && !castType.startsWith("Landroid/")
+                    ) {
+                        castToInstPairs.putIfAbsent(castType, idx to instType)
+                    }
+                }
+            }
+
+            var resolvedSavedType: String? = null
+            var checkCast1Idx = -1
+            var checkCast2Idx = -1
+            for (idx in 0 until instructions.size - 1) {
+                val curr = instructions[idx]
+                val next = instructions[idx + 1]
+                if (curr.opcode == Opcode.CHECK_CAST && next.opcode == Opcode.IGET_OBJECT) {
+                    val castType = ((curr as? ReferenceInstruction)?.reference as? TypeReference)?.type
+                    val fieldRef = (next as? ReferenceInstruction)?.reference as? FieldReference
+                    if (castType != null && fieldRef != null && castType == fieldRef.type && castType in castToInstPairs) {
+                        resolvedStatusIfaceType = castType
+                        val (idx1, savedType) = castToInstPairs[castType]!!
+                        checkCast1Idx = idx1
+                        resolvedSavedType = savedType
+                        checkCast2Idx = idx
                         break
                     }
                 }
             }
 
-            // 2. Locate check-cast vY following Map.get(item.id) and preceding iget-object ..., skm/sna->f
-            val updatedInstructions = mutableMethod.implementation!!.instructions.toList()
-            for (idx in 0 until updatedInstructions.size - 1) {
-                val curr = updatedInstructions[idx]
-                val next = updatedInstructions[idx + 1]
+            if (checkCast1Idx != -1) {
+                mutableMethod.replaceInstruction(checkCast1Idx, "nop")
+            }
+
+            if (checkCast2Idx != -1) {
+                val updatedInstructions = mutableMethod.implementation!!.instructions.toList()
+                val curr = updatedInstructions[checkCast2Idx]
+                val next = updatedInstructions[checkCast2Idx + 1]
                 if (curr.opcode == Opcode.CHECK_CAST && next.opcode == Opcode.IGET_OBJECT) {
-                    val fieldRef = (next as? ReferenceInstruction)?.reference as? FieldReference
-                    if (fieldRef != null && fieldRef.name == "f" && (fieldRef.type.endsWith("slm;") || fieldRef.type.endsWith("soc;") || fieldRef.type.endsWith("ssf;") || fieldRef.type.endsWith("ssg;"))) {
-                        val castInstr = curr as OneRegisterInstruction
-                        val targetReg = castInstr.registerA
-                        val nextInstr = next as TwoRegisterInstruction
-                        val itemReg = nextInstr.registerB
-                        mutableMethod.removeInstruction(idx)
-                        mutableMethod.addInstructions(
-                            idx,
-                            """
-                            invoke-static { v$targetReg, v$itemReg }, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->safeSlm(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
-                            move-result-object v$targetReg
-                            """.trimIndent()
-                        )
-                        break
+                    val castInstr = curr as OneRegisterInstruction
+                    val targetReg = castInstr.registerA
+                    val nextInstr = next as TwoRegisterInstruction
+                    val itemReg = nextInstr.registerB
+                    mutableMethod.removeInstruction(checkCast2Idx)
+                    mutableMethod.addInstructions(
+                        checkCast2Idx,
+                        """
+                        invoke-static { v$targetReg, v$itemReg }, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->safeSlm(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;
+                        move-result-object v$targetReg
+                        """.trimIndent(),
+                    )
+                }
+            }
+
+            // Bind status interface, Saved singleton, and Saving singleton into LocalCreationDownloader
+            if (resolvedStatusIfaceType != null && resolvedSavedType != null) {
+                val toJavaName: (String) -> String = { desc ->
+                    desc.removePrefix("L").removeSuffix(";").replace('/', '.')
+                }
+                val savedFieldName = classDefByOrNull(resolvedSavedType)?.fields?.firstOrNull { f ->
+                    AccessFlags.STATIC.isSet(f.accessFlags) && f.type == resolvedSavedType
+                }?.name
+
+                var resolvedSavingType: String? = null
+                var savingFieldName: String? = null
+                classDefForEach { cd ->
+                    if (resolvedSavingType != null) return@classDefForEach
+                    if (cd.type != resolvedSavedType && resolvedStatusIfaceType in cd.interfaces) {
+                        val singletonField = cd.fields.firstOrNull { f ->
+                            AccessFlags.STATIC.isSet(f.accessFlags) && f.type == cd.type
+                        }
+                        if (singletonField != null) {
+                            resolvedSavingType = cd.type
+                            savingFieldName = singletonField.name
+                        }
                     }
                 }
+
+                val downloaderClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/LocalCreationDownloader;")
+                fun bindCreation(getter: String, value: String?) {
+                    if (!value.isNullOrEmpty()) {
+                        downloaderClass.methods.firstOrNull { it.name == getter }?.returnEarly(value)
+                    }
+                }
+                bindCreation("getBoundStatusInterfaceClass", toJavaName(resolvedStatusIfaceType!!))
+                bindCreation("getBoundSavedStatusClass", toJavaName(resolvedSavedType!!))
+                bindCreation("getBoundSavedStatusField", savedFieldName)
+                bindCreation("getBoundSavingStatusClass", resolvedSavingType?.let(toJavaName))
+                bindCreation("getBoundSavingStatusField", savingFieldName)
+
+                Logger.getLogger("DCIMAndBackupControl").info(
+                    "Bound LocalCreationDownloader status symbols (iface=$resolvedStatusIfaceType, saved=$resolvedSavedType#$savedFieldName, saving=$resolvedSavingType#$savingFieldName)",
+                )
             }
         }
 
@@ -516,24 +583,35 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
             )
         }
 
-        // 8. Prevent NoWhenBranchMatchedException (cthu) in Create tab button renderer
-        val buttonTextMethod = CreateItemButtonTextFingerprint.methodOrNull
+        // 8. Prevent NoWhenBranchMatchedException in Create tab button renderer
+        val buttonTextMethod = resolvedStatusIfaceType?.let { createItemButtonTextFingerprint(it).methodOrNull }
         if (buttonTextMethod != null) {
             val classDef = mutableClassDefBy(buttonTextMethod.definingClass)
             val mutableMethod = classDef.findMutableMethodOf(buttonTextMethod)
             val instructions = buttonTextMethod.implementation?.instructions?.toList() ?: emptyList()
-            for (idx in instructions.indices) {
+            for (idx in 0 until instructions.size - 2) {
                 val ins = instructions[idx]
-                if (ins.opcode == Opcode.NEW_INSTANCE) {
+                val next1 = instructions[idx + 1]
+                val next2 = instructions[idx + 2]
+                if (ins.opcode == Opcode.NEW_INSTANCE &&
+                    next1.opcode == Opcode.INVOKE_DIRECT &&
+                    next2.opcode == Opcode.THROW
+                ) {
                     val typeRef = (ins as? ReferenceInstruction)?.reference as? TypeReference
-                    if (typeRef?.type?.endsWith("cthu;") == true ||
-                        typeRef?.type?.endsWith("cttj;") == true ||
-                        typeRef?.type?.endsWith("cvfa;") == true ||
-                        typeRef?.type?.endsWith("cuyf;") == true
+                    val initRef = (next1 as? ReferenceInstruction)?.reference as? MethodReference
+                    val exClass = typeRef?.type?.let { classDefByOrNull(it) }
+                    if (typeRef != null &&
+                        initRef?.definingClass == typeRef.type &&
+                        initRef.name == "<init>" &&
+                        initRef.parameterTypes.isEmpty() &&
+                        exClass?.superclass == "Ljava/lang/RuntimeException;"
                     ) {
                         mutableMethod.replaceInstruction(idx, "nop")
-                        if (idx + 1 < instructions.size) mutableMethod.replaceInstruction(idx + 1, "nop")
-                        if (idx + 2 < instructions.size) mutableMethod.replaceInstruction(idx + 2, "nop")
+                        mutableMethod.replaceInstruction(idx + 1, "nop")
+                        mutableMethod.replaceInstruction(idx + 2, "nop")
+                        Logger.getLogger("DCIMAndBackupControl").info(
+                            "Guarded CreateItemButtonText (${buttonTextMethod.definingClass}->${buttonTextMethod.name}, ex=${typeRef.type})",
+                        )
                         break
                     }
                 }

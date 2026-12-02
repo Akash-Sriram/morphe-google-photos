@@ -3,6 +3,7 @@ package app.morphe.patches.googlephotos.misc.gms
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.BytecodePatchContext
 import app.morphe.util.findMutableMethodOf
+import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -10,6 +11,7 @@ import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.TypeReference
+import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreBackup() {
     // 1. Backup Settings: Sanitize GMS Core backup settings (uyc) on MicroG/non-certified devices
@@ -41,6 +43,49 @@ internal fun BytecodePatchContext.applyGmsCoreBackup() {
             val thisReg = syncMethod.implementation!!.registerCount - syncMethod.parameters.size - 1
 
             if (checkCastIndex != null && gmsSettingsReg != null && contextField != null && checkCastType != null) {
+                // Bind GmsBackupSettings (uyc/vci) constructor fields at patch time
+                classDefByOrNull(checkCastType)?.let { settingsClassDef ->
+                    val ctor = settingsClassDef.methods.firstOrNull { m ->
+                        m.name == "<init>" && m.parameterTypes.toList() == listOf(
+                            "Ljava/lang/String;", "Z", "Z", "Z", "Z", "Ljava/util/Set;",
+                        )
+                    }
+                    val ctorImpl = ctor?.implementation
+                    if (ctorImpl != null) {
+                        val firstParamReg = ctorImpl.registerCount - 6
+                        val thisCtorReg = firstParamReg - 1
+                        val paramFieldNames = arrayOfNulls<String>(6)
+                        for (ins in ctorImpl.instructions) {
+                            if ((ins.opcode == Opcode.IPUT_OBJECT || ins.opcode == Opcode.IPUT_BOOLEAN) &&
+                                ins is TwoRegisterInstruction && ins is ReferenceInstruction
+                            ) {
+                                val paramIdx = ins.registerA - firstParamReg
+                                if (ins.registerB == thisCtorReg && paramIdx in 0..5) {
+                                    paramFieldNames[paramIdx] = (ins.reference as? FieldReference)?.name
+                                }
+                            }
+                        }
+                        if (paramFieldNames.all { !it.isNullOrEmpty() }) {
+                            val helperClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/backup/PhotosBackupHelper;")
+                            val getters = listOf(
+                                "getBoundEmailFieldName",
+                                "getBoundEnabledFieldName",
+                                "getBoundCellularFieldName",
+                                "getBoundRoamingFieldName",
+                                "getBoundSelectiveFieldName",
+                                "getBoundFoldersFieldName",
+                            )
+                            getters.forEachIndexed { idx, getter ->
+                                helperClass.methods.firstOrNull { it.name == getter }
+                                    ?.returnEarly(paramFieldNames[idx]!!)
+                            }
+                            Logger.getLogger("GmsCoreBackup").info(
+                                "Bound PhotosBackupHelper fields (class=$checkCastType, fields=${paramFieldNames.joinToString(",")})",
+                            )
+                        }
+                    }
+                }
+
                 mutableSyncMethod.addInstructions(
                     checkCastIndex + 1,
                     """

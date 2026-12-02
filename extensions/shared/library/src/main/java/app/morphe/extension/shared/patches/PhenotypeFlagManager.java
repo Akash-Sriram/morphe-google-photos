@@ -1056,14 +1056,23 @@ public final class PhenotypeFlagManager {
     public static final String SETTINGS_CARD_TAG = "morphe_settings_card";
     public static final String SETTINGS_TOP_CHIP_TAG = "morphe_settings_top_chip";
 
-    private static volatile int sInternalStringResId = 0x7f14210f;
+    // Bound at patch time by PhenotypeFlagManagerPatch via returnEarly(int).
+    private static int getBoundInternalStringResId() { return 0; }
+    private static int getBoundTuneIconResId() { return 0; }
+    private static int getBoundActionBarContainerId() { return 0; }
+
+    private static volatile int sInternalStringResId = 0;
 
     public static String resolveSettingsString(int resId) {
         if (resId <= 0) {
             return "";
         }
-        if (resId == sInternalStringResId || resId == 0x7f14210f || resId == 0x7f142188) {
+        int boundId = getBoundInternalStringResId();
+        if ((boundId != 0 && resId == boundId) || (sInternalStringResId != 0 && resId == sInternalStringResId)) {
             return "Morphe";
+        }
+        if (boundId != 0) {
+            return null;
         }
         try {
             Context ctx = app.morphe.extension.shared.Utils.getContext();
@@ -1095,7 +1104,10 @@ public final class PhenotypeFlagManager {
                 }
             } catch (Throwable ignored) {}
             try {
-                int abId = activity.getResources().getIdentifier("action_bar_container", "id", activity.getPackageName());
+                int abId = getBoundActionBarContainerId();
+                if (abId == 0) {
+                    abId = activity.getResources().getIdentifier("action_bar_container", "id", activity.getPackageName());
+                }
                 if (abId != 0) {
                     View abView = activity.findViewById(abId);
                     if (abView != null) abView.setVisibility(View.GONE);
@@ -1145,21 +1157,31 @@ public final class PhenotypeFlagManager {
     public static void hookSettingsActivity(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
-        // Resolve string ID dynamically if available
-        try {
-            int strId = activity.getResources().getIdentifier(
-                    "photos_settings_internal", "string", activity.getPackageName());
-            if (strId != 0) {
-                sInternalStringResId = strId;
-            }
-        } catch (Throwable ignored) {}
+        // Resolve string ID dynamically only if not bound at patch time
+        if (getBoundInternalStringResId() == 0 && sInternalStringResId == 0) {
+            try {
+                int strId = activity.getResources().getIdentifier(
+                        "photos_settings_internal", "string", activity.getPackageName());
+                if (strId != 0) {
+                    sInternalStringResId = strId;
+                }
+            } catch (Throwable ignored) {}
+        }
 
-        // Resolve tune icon drawable ID and set on settings item
+        // Resolve tune icon drawable ID (patch-time bound first, fallback to runtime lookup)
         try {
-            int tuneResId = activity.getResources().getIdentifier(
-                    "quantum_gm_ic_tune_vd_theme_24", "drawable", activity.getPackageName());
-            if (tuneResId == 0) tuneResId = 0x7f080b2b;
-            updateSettingsItemIcon(activity, tuneResId);
+            int tuneResId = getBoundTuneIconResId();
+            if (tuneResId == 0) {
+                tuneResId = activity.getResources().getIdentifier(
+                        "quantum_gm_ic_tune_vd_theme_24", "drawable", activity.getPackageName());
+            }
+            if (tuneResId == 0) {
+                tuneResId = activity.getResources().getIdentifier(
+                        "gs_discover_tune_vd_theme_24", "drawable", activity.getPackageName());
+            }
+            if (tuneResId != 0) {
+                updateSettingsItemIcon(activity, tuneResId);
+            }
         } catch (Throwable t) {
             Logger.printException(() -> "Error configuring settings item icon", t);
         }

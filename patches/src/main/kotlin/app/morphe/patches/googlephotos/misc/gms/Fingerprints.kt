@@ -12,6 +12,7 @@ import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
@@ -89,10 +90,9 @@ internal object AccountValidityMonitorFingerprint : Fingerprint(
 )
 
 /**
- * Matches method `c` in FrictionlessAccountHandler which contains "ProvideFrctAccountTask".
+ * Matches the method in FrictionlessAccountHandler which contains "ProvideFrctAccountTask".
  */
 internal object FrictionlessEligibilityTaskFingerprint : Fingerprint(
-    name = "c",
     returnType = "V",
     parameters = listOf(),
     strings = listOf("ProvideFrctAccountTask"),
@@ -231,22 +231,27 @@ internal object GmsCoreBackupAccountSyncFingerprint : Fingerprint(
 )
 
 /**
- * Matches Lusl.b (the LaunchedEffect executed when entering Backup Settings).
- * Its constructor takes: [boolean, uvk, List, cvcu, boolean, cvcu, cvcu, cvbh].
+ * Matches invokeSuspend in the LaunchedEffect executed when entering Backup Settings.
+ * Its constructor takes 8 parameters: [boolean, ..., List, ..., boolean, ..., ..., Continuation].
  */
 internal object BackupSettingsEntryLaunchedEffectFingerprint : Fingerprint(
-    name = "b",
     returnType = "Ljava/lang/Object;",
     parameters = listOf("Ljava/lang/Object;"),
     custom = { method, classDef ->
-        classDef.methods.any { m ->
-            m.name == "<init>" &&
-                m.parameterTypes.size == 8 &&
-                m.parameterTypes[0] == "Z" &&
-                m.parameterTypes[2] == "Ljava/util/List;" &&
-                m.parameterTypes[4] == "Z" &&
-                (m.parameterTypes[7].contains("cvbh") || m.parameterTypes[7].contains("cuzp") || m.parameterTypes[7].startsWith("L"))
-        }
+        method.implementation?.instructions?.any { ins ->
+            ins.opcode == com.android.tools.smali.dexlib2.Opcode.INVOKE_INTERFACE &&
+                ((ins as? ReferenceInstruction)?.reference as? MethodReference)?.let { ref ->
+                    ref.parameterTypes.isEmpty() && ref.returnType == "Z"
+                } == true
+        } == true &&
+            classDef.methods.any { m ->
+                m.name == "<init>" &&
+                    m.parameterTypes.size == 8 &&
+                    m.parameterTypes[0] == "Z" &&
+                    m.parameterTypes[2] == "Ljava/util/List;" &&
+                    m.parameterTypes[4] == "Z" &&
+                    m.parameterTypes[7].startsWith("L")
+            }
     },
 )
 

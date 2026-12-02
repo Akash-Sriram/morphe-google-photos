@@ -63,30 +63,45 @@ val phenotypeFlagManagerPatch = bytecodePatch(
         }
 
         // 2. Patch <clinit> of the menu builder class to set the icon to tune icon
+        val tuneIconId = when {
+            hasResourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24") ->
+                resourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24")
+            hasResourceId(ResourceType.DRAWABLE, "gs_discover_tune_vd_theme_24") ->
+                resourceId(ResourceType.DRAWABLE, "gs_discover_tune_vd_theme_24")
+            else -> null
+        }
+
+        // Bind Settings resource IDs directly into PhenotypeFlagManager at patch time
+        mutableClassDefBy("Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;").apply {
+            if (hasResourceId(ResourceType.STRING, "photos_settings_internal")) {
+                val internalStrId = resourceId(ResourceType.STRING, "photos_settings_internal").toInt()
+                methods.firstOrNull { it.name == "getBoundInternalStringResId" }?.returnEarly(internalStrId)
+            }
+            if (tuneIconId != null) {
+                methods.firstOrNull { it.name == "getBoundTuneIconResId" }?.returnEarly(tuneIconId.toInt())
+            }
+            if (hasResourceId(ResourceType.ID, "action_bar_container")) {
+                val actionBarId = resourceId(ResourceType.ID, "action_bar_container").toInt()
+                methods.firstOrNull { it.name == "getBoundActionBarContainerId" }?.returnEarly(actionBarId)
+            }
+        }
+
         val clinitMethod = SettingsMenuBuilderClinitFingerprint.methodOrNull
-        if (clinitMethod != null) {
+        if (clinitMethod != null && tuneIconId != null) {
             val clinitInstructions = clinitMethod.implementation?.instructions
             if (clinitInstructions != null) {
                 val rInitIdx = clinitInstructions.indexOfFirst {
                     it is ReferenceInstruction && it.reference.toString().contains("->r:L")
                 }
                 if (rInitIdx > 0) {
-                    val tuneIconId = when {
-                        hasResourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24") ->
-                            resourceId(ResourceType.DRAWABLE, "quantum_gm_ic_tune_vd_theme_24")
-                        hasResourceId(ResourceType.DRAWABLE, "gs_discover_tune_vd_theme_24") ->
-                            resourceId(ResourceType.DRAWABLE, "gs_discover_tune_vd_theme_24")
-                        else -> null
-                    }
-                    if (tuneIconId != null) {
-                        for (i in (rInitIdx - 1) downTo 0) {
-                            val ins = clinitInstructions.elementAt(i)
-                            if (ins is NarrowLiteralInstruction &&
-                                ins is OneRegisterInstruction &&
-                                (ins.narrowLiteral.toLong() and 0xffff0000L) == 0x7f080000L) {
-                                clinitMethod.replaceInstruction(i, "const v${ins.registerA}, 0x${tuneIconId.toString(16)}")
-                                break
-                            }
+                    val drawableTypeMask = tuneIconId and 0xffff0000L
+                    for (i in (rInitIdx - 1) downTo 0) {
+                        val ins = clinitInstructions.elementAt(i)
+                        if (ins is NarrowLiteralInstruction &&
+                            ins is OneRegisterInstruction &&
+                            (ins.narrowLiteral.toLong() and 0xffff0000L) == drawableTypeMask) {
+                            clinitMethod.replaceInstruction(i, "const v${ins.registerA}, 0x${tuneIconId.toString(16)}")
+                            break
                         }
                     }
                 }

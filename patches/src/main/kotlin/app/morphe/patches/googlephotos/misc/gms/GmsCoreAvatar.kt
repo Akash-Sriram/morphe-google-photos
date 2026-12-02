@@ -3,17 +3,23 @@ package app.morphe.patches.googlephotos.misc.gms
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.BytecodePatchContext
+import app.morphe.patcher.resource.ResourceType
+import app.morphe.patcher.resource.hasResourceId
+import app.morphe.patcher.resource.resourceId
 import app.morphe.patcher.util.smali.ExternalLabel
-import app.morphe.patches.googlephotos.misc.bento.BentoModelBuilderFingerprint
+import app.morphe.patches.googlephotos.misc.bento.bentoModelBuilderFingerprint
 import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.findMutableMethodOf
+import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
+import java.util.logging.Logger
 
 internal fun BytecodePatchContext.applyGmsCoreAvatar() {
     // 1. Account Avatar initialization
@@ -94,66 +100,94 @@ internal fun BytecodePatchContext.applyGmsCoreAvatar() {
     }
 
     // 2. Google One Bento Badge
-    val targetBentoMethod = BentoModelBuilderFingerprint.methodOrNull
-    if (targetBentoMethod != null) {
+    val aiTierResId = if (hasResourceId(ResourceType.STRING, "og_ai_tier_label_format")) {
+        resourceId(ResourceType.STRING, "og_ai_tier_label_format")
+    } else {
+        null
+    }
+    val targetBentoMethod = aiTierResId?.let { bentoModelBuilderFingerprint(it).methodOrNull }
+    if (targetBentoMethod != null && aiTierResId != null) {
         val bentoClass = mutableClassDefBy(targetBentoMethod.definingClass)
         val bentoMethod = bentoClass.findMutableMethodOf(targetBentoMethod)
         val instructions = targetBentoMethod.implementation?.instructions?.toList()
         if (instructions != null) {
-            val fallbackIndex = instructions.indexOfFirst { inst ->
-                inst.opcode == Opcode.CONST_16 &&
-                    (inst as? NarrowLiteralInstruction)?.narrowLiteral == 0 &&
-                    instructions.getOrNull(instructions.indexOf(inst) + 1)?.let { nextInst ->
-                        nextInst.opcode == Opcode.IF_EQZ &&
-                            (nextInst as? OneRegisterInstruction)?.registerA == (inst as? OneRegisterInstruction)?.registerA
-                    } == true
+            val aiTierIdx = instructions.indexOfFirst { inst ->
+                inst is NarrowLiteralInstruction && inst.narrowLiteral.toLong() == aiTierResId
             }
-            if (fallbackIndex != -1) {
-                val targetReg = (instructions[fallbackIndex] as OneRegisterInstruction).registerA
-                val valueOfIndex = (fallbackIndex - 1 downTo 0).firstOrNull { i ->
-                    val inst = instructions[i]
-                    inst.opcode == Opcode.INVOKE_STATIC &&
-                        (inst as? ReferenceInstruction)?.reference?.toString()?.contains("Integer;->valueOf(I)Ljava/lang/Integer;") == true
-                }
-                if (valueOfIndex != null) {
-                    val intReg = (instructions[valueOfIndex] as? FiveRegisterInstruction)?.registerC
-                    val stringInitIndex = (valueOfIndex - 1 downTo 0).firstOrNull { i ->
-                        val inst = instructions[i]
-                        inst.opcode == Opcode.INVOKE_DIRECT &&
-                            (inst as? ReferenceInstruction)?.reference?.toString()?.contains("<init>(Ljava/lang/String;)V") == true
+            if (aiTierIdx != -1) {
+                var accountReg = -1
+                var isG1FieldName: String? = null
+                for (i in (aiTierIdx - 1) downTo maxOf(0, aiTierIdx - 40)) {
+                    if (instructions[i].opcode == Opcode.IGET_BOOLEAN) {
+                        accountReg = (instructions[i] as TwoRegisterInstruction).registerB
+                        isG1FieldName = ((instructions[i] as? ReferenceInstruction)?.reference as? FieldReference)?.name
+                        break
                     }
-                    if (stringInitIndex != null && intReg != null) {
-                        val stringReg = (instructions[stringInitIndex] as? FiveRegisterInstruction)?.registerD
-                        var entryIndex = -1
-                        for (i in stringInitIndex - 1 downTo 0) {
-                            if (instructions[i].opcode == Opcode.NEW_INSTANCE) {
-                                entryIndex = i
-                            } else if (entryIndex != -1) {
-                                break
-                            }
+                }
+
+                val stringInitIndex = ((aiTierIdx + 1) until minOf(instructions.size, aiTierIdx + 80)).firstOrNull { i ->
+                    val inst = instructions[i]
+                    inst.opcode == Opcode.INVOKE_DIRECT &&
+                        (inst as? ReferenceInstruction)?.reference?.toString()?.contains("<init>(Ljava/lang/String;)V") == true
+                }
+                val valueOfIndex = stringInitIndex?.let { sIdx ->
+                    ((sIdx + 1) until minOf(instructions.size, sIdx + 15)).firstOrNull { i ->
+                        val inst = instructions[i]
+                        inst.opcode == Opcode.INVOKE_STATIC &&
+                            (inst as? ReferenceInstruction)?.reference?.toString()?.contains("Integer;->valueOf(I)Ljava/lang/Integer;") == true
+                    }
+                }
+
+                if (accountReg != -1 && stringInitIndex != null && valueOfIndex != null) {
+                    val stringReg = (instructions[stringInitIndex] as? FiveRegisterInstruction)?.registerD
+                    val intReg = (instructions[valueOfIndex] as? FiveRegisterInstruction)?.registerC
+                    var entryIndex = -1
+                    for (i in stringInitIndex - 1 downTo maxOf(0, stringInitIndex - 6)) {
+                        if (instructions[i].opcode == Opcode.NEW_INSTANCE) {
+                            entryIndex = i
+                        } else if (entryIndex != -1) {
+                            break
                         }
-                        if (entryIndex != -1 && stringReg != null) {
-                            var accountReg = 14
-                            for (i in entryIndex - 1 downTo 0) {
-                                if (instructions[i].opcode == Opcode.IGET_BOOLEAN) {
-                                    accountReg = (instructions[i] as TwoRegisterInstruction).registerB
-                                    break
-                                }
-                            }
-                            bentoMethod.addInstructionsAtControlFlowLabel(
-                                fallbackIndex,
-                                """
-                                invoke-static { v$accountReg }, Lapp/morphe/extension/shared/patches/BentoDecorationPatch;->getBadgeText(Ljava/lang/Object;)Ljava/lang/String;
-                                move-result-object v$stringReg
-                                if-eqz v$stringReg, :no_badge
-                                const/4 v$intReg, 1
-                                goto :build_badge
-                                :no_badge
-                                const/16 v$targetReg, 0
-                                """.trimIndent(),
-                                ExternalLabel("build_badge", bentoMethod.getInstruction(entryIndex)),
-                            )
+                    }
+                    val badgeReg = if (entryIndex != -1) {
+                        (instructions[entryIndex] as? OneRegisterInstruction)?.registerA
+                    } else {
+                        null
+                    }
+                    val ifEqzIndex = if (badgeReg != null) {
+                        ((valueOfIndex + 1) until minOf(instructions.size, valueOfIndex + 35)).firstOrNull { i ->
+                            instructions[i].opcode == Opcode.IF_EQZ &&
+                                (instructions[i] as? OneRegisterInstruction)?.registerA == badgeReg
                         }
+                    } else {
+                        null
+                    }
+
+                    if (entryIndex != -1 && badgeReg != null && stringReg != null && intReg != null && ifEqzIndex != null &&
+                        badgeReg < 16 && stringReg < 16 && intReg < 16
+                    ) {
+                        if (isG1FieldName != null) {
+                            mutableClassDefBy("Lapp/morphe/extension/shared/patches/BentoDecorationPatch;")
+                                .methods.firstOrNull { it.name == "getBoundIsG1FieldName" }
+                                ?.returnEarly(isG1FieldName)
+                        }
+                        Logger.getLogger("GmsCoreAvatar").info(
+                            "Bound BentoDecorationPatch (method=${targetBentoMethod.definingClass}->${targetBentoMethod.name}, isG1Field=$isG1FieldName, badgeReg=v$badgeReg)",
+                        )
+                        bentoMethod.addInstructionsAtControlFlowLabel(
+                            ifEqzIndex,
+                            """
+                            if-nez v$badgeReg, :has_bento_badge
+                            invoke-static/range { v$accountReg .. v$accountReg }, Lapp/morphe/extension/shared/patches/BentoDecorationPatch;->getBadgeText(Ljava/lang/Object;)Ljava/lang/String;
+                            move-result-object v$stringReg
+                            if-eqz v$stringReg, :has_bento_badge
+                            const/4 v$intReg, 1
+                            goto :build_badge
+                            :has_bento_badge
+                            nop
+                            """.trimIndent(),
+                            ExternalLabel("build_badge", bentoMethod.getInstruction(entryIndex)),
+                        )
                     }
                 }
             }

@@ -49,8 +49,50 @@ public class PhotosBackupHelper {
         return ludhObj;
     }
 
+    // Bound at patch time by GmsCoreBackup via returnEarly(String)
+    private static String getBoundEmailFieldName() { return "a"; }
+    private static String getBoundEnabledFieldName() { return "b"; }
+    private static String getBoundCellularFieldName() { return "c"; }
+    private static String getBoundRoamingFieldName() { return "d"; }
+    private static String getBoundSelectiveFieldName() { return "e"; }
+    private static String getBoundFoldersFieldName() { return "f"; }
+
+    private static volatile Class<?> sCachedSettingsClass;
+    private static volatile Field sEmailField, sEnabledField, sCellularField, sRoamingField, sSelectiveField, sFoldersField;
+    private static volatile Constructor<?> sSettingsCtor;
+
+    private static void ensureSettingsReflection(Class<?> uycClass) throws Exception {
+        if (sCachedSettingsClass == uycClass && sSettingsCtor != null) {
+            return;
+        }
+        Field f0 = uycClass.getDeclaredField(getBoundEmailFieldName());
+        Field f1 = uycClass.getDeclaredField(getBoundEnabledFieldName());
+        Field f2 = uycClass.getDeclaredField(getBoundCellularFieldName());
+        Field f3 = uycClass.getDeclaredField(getBoundRoamingFieldName());
+        Field f4 = uycClass.getDeclaredField(getBoundSelectiveFieldName());
+        Field f5 = uycClass.getDeclaredField(getBoundFoldersFieldName());
+        f0.setAccessible(true);
+        f1.setAccessible(true);
+        f2.setAccessible(true);
+        f3.setAccessible(true);
+        f4.setAccessible(true);
+        f5.setAccessible(true);
+        Constructor<?> ctor = uycClass.getDeclaredConstructor(
+                String.class, boolean.class, boolean.class, boolean.class, boolean.class, Set.class
+        );
+        ctor.setAccessible(true);
+        sEmailField = f0;
+        sEnabledField = f1;
+        sCellularField = f2;
+        sRoamingField = f3;
+        sSelectiveField = f4;
+        sFoldersField = f5;
+        sSettingsCtor = ctor;
+        sCachedSettingsClass = uycClass;
+    }
+
     /**
-     * Sanitizes GMS Core backup settings (uyc) for MicroG and non-certified devices.
+     * Sanitizes GMS Core backup settings (uyc/vci) for MicroG and non-certified devices.
      * When GMS Core returns empty/disabled settings or null selective backup sets,
      * this resolves the configured backup account from Google Photos preferences
      * and guarantees a non-null folder set, preventing NullPointerException and fallback to disabled state.
@@ -64,27 +106,15 @@ public class PhotosBackupHelper {
                 context = Utils.getContext();
             }
             Class<?> uycClass = gmsSettings.getClass();
-            Field aField = uycClass.getDeclaredField("a"); // String (email)
-            Field bField = uycClass.getDeclaredField("b"); // boolean (isBackupEnabled)
-            Field cField = uycClass.getDeclaredField("c"); // boolean (cellularPhotos)
-            Field dField = uycClass.getDeclaredField("d"); // boolean (roaming)
-            Field eField = uycClass.getDeclaredField("e"); // boolean (selectiveBackup)
-            Field fField = uycClass.getDeclaredField("f"); // Set<String> (folders)
+            ensureSettingsReflection(uycClass);
 
-            aField.setAccessible(true);
-            bField.setAccessible(true);
-            cField.setAccessible(true);
-            dField.setAccessible(true);
-            eField.setAccessible(true);
-            fField.setAccessible(true);
-
-            String email = (String) aField.get(gmsSettings);
-            boolean isBackupEnabled = bField.getBoolean(gmsSettings);
-            boolean cellularPhotos = cField.getBoolean(gmsSettings);
-            boolean roaming = dField.getBoolean(gmsSettings);
-            boolean selectiveBackup = eField.getBoolean(gmsSettings);
+            String email = (String) sEmailField.get(gmsSettings);
+            boolean isBackupEnabled = sEnabledField.getBoolean(gmsSettings);
+            boolean cellularPhotos = sCellularField.getBoolean(gmsSettings);
+            boolean roaming = sRoamingField.getBoolean(gmsSettings);
+            boolean selectiveBackup = sSelectiveField.getBoolean(gmsSettings);
             @SuppressWarnings("unchecked")
-            Set<String> folders = (Set<String>) fField.get(gmsSettings);
+            Set<String> folders = (Set<String>) sFoldersField.get(gmsSettings);
             if (folders == null) {
                 folders = Collections.emptySet();
             }
@@ -120,11 +150,7 @@ public class PhotosBackupHelper {
                 }
             }
 
-            Constructor<?> ctor = uycClass.getDeclaredConstructor(
-                    String.class, boolean.class, boolean.class, boolean.class, boolean.class, Set.class
-            );
-            ctor.setAccessible(true);
-            Object sanitized = ctor.newInstance(email, isBackupEnabled, cellularPhotos, roaming, selectiveBackup, folders);
+            Object sanitized = sSettingsCtor.newInstance(email, isBackupEnabled, cellularPhotos, roaming, selectiveBackup, folders);
             final String finalEmail = email;
             final boolean finalEnabled = isBackupEnabled;
             logBackup("[sanitizeGmsBackupSettings] SUCCESS: email=" + finalEmail + ", enabled=" + finalEnabled);
@@ -209,14 +235,18 @@ public class PhotosBackupHelper {
             }
 
             ClassLoader classLoader = context.getClassLoader();
-            String[] locators = {"cdhf", "ccym", "cbyf", "bzoq", "bxoe"};
+            List<String> locators = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                    app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
+                    new String[]{"cdhf", "ccym", "cbyf", "bzoq", "bxoe"});
+            String locatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
+            if (locatorMethod == null || locatorMethod.isEmpty()) locatorMethod = "e";
             String[] handlers = {"cbne", "cbdz", "cbqo", "cbnu", "cboe", "cbmw"};
             String[] stores = {"cbnl", "cbeg", "cboi", "cbfc", "cbdr", "cbde"};
 
             for (String locName : locators) {
                 try {
                     Class<?> locClass = classLoader.loadClass(locName);
-                    Method eMethod = locClass.getMethod("e", Context.class, Class.class);
+                    Method eMethod = locClass.getMethod(locatorMethod, Context.class, Class.class);
 
                     for (String handlerName : handlers) {
                         try {
@@ -262,12 +292,16 @@ public class PhotosBackupHelper {
         if (accountStore == null && context != null) {
             try {
                 ClassLoader cl = context.getClassLoader();
-                String[] locators = {"cdhf", "ccym", "cbyf", "bzoq", "bxoe"};
+                List<String> locators = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.candidates(
+                        app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorClass(),
+                        new String[]{"cdhf", "ccym", "cbyf", "bzoq", "bxoe"});
+                String locatorMethod = app.morphe.extension.shared.patches.toolkit.ToolkitBindings.getServiceLocatorMethod();
+                if (locatorMethod == null || locatorMethod.isEmpty()) locatorMethod = "e";
                 String[] stores = {"cbnl", "cbeg", "cboi", "cbfc", "cbdr", "cbde"};
                 for (String loc : locators) {
                     try {
                         Class<?> locClass = cl.loadClass(loc);
-                        Method eMethod = locClass.getMethod("e", Context.class, Class.class);
+                        Method eMethod = locClass.getMethod(locatorMethod, Context.class, Class.class);
                         for (String storeName : stores) {
                             try {
                                 Class<?> sClass = cl.loadClass(storeName);
