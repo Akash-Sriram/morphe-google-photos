@@ -69,7 +69,7 @@ public final class MediaExport {
         throw new IOException("EXPORT_NAME_EXHAUSTED");
     }
     private static void copy(InputStream in, OutputStream out) throws IOException {
-        byte[] bytes = new byte[65536]; int count;
+        byte[] bytes = new byte[262144]; int count;
         while ((count = in.read(bytes)) != -1) out.write(bytes, 0, count);
     }
 }

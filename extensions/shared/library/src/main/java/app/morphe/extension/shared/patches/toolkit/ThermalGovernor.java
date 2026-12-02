@@ -133,41 +133,55 @@ public class ThermalGovernor {
 
         float batteryTemp = readBatteryTemperature(context);
         float cpuTemp = readCpuTemperature();
-        float effectiveTemp = Math.max(batteryTemp, cpuTemp);
-        if (effectiveTemp <= 0.0f) {
-            effectiveTemp = batteryTemp > 0 ? batteryTemp : cpuTemp;
-        }
-
         int status = readThermalStatus(context);
-        this.currentTempC = effectiveTemp;
+
+        // Evaluate battery/skin temperature and SoC/CPU die temperature on their own physical scales.
+        // Modern flagship SoCs (e.g. Snapdragon/Exynos) routinely sit at 48-60°C under normal I/O
+        // while the battery stays cool (~34-38°C), so comparing CPU die temp against battery thresholds
+        // causes premature throttling to 1-2 workers.
+        // Severity tier: 0 = Cool, 1 = Mild, 2 = Warm, 3 = Hot, 4 = Critical
+        int batTier = 0;
+        if (batteryTemp >= 46.0f) batTier = 4;
+        else if (batteryTemp >= 43.0f) batTier = 3;
+        else if (batteryTemp >= 40.5f) batTier = 2;
+        else if (batteryTemp >= 38.0f) batTier = 1;
+
+        int cpuTier = 0;
+        if (cpuTemp >= 85.0f) cpuTier = 4;
+        else if (cpuTemp >= 78.0f) cpuTier = 3;
+        else if (cpuTemp >= 70.0f) cpuTier = 2;
+        else if (cpuTemp >= 62.0f) cpuTier = 1;
+
+        int osTier = Math.min(4, Math.max(0, status));
+        int effectiveTier = Math.max(osTier, Math.max(batTier, cpuTier));
+
+        // Report battery temp for user-facing display when available; fall back to CPU temp otherwise.
+        this.currentTempC = batteryTemp > 0.0f ? batteryTemp : cpuTemp;
         this.currentThermalStatus = status;
 
-        // Dynamic concurrency decisions:
-        // Android PowerManager:
-        // 0 = NONE, 1 = LIGHT, 2 = MODERATE, 3 = SEVERE, 4 = CRITICAL, 5 = EMERGENCY, 6 = SHUTDOWN
         int newTarget;
         String label;
         int delay;
 
-        if (status >= 4 /* CRITICAL */ || effectiveTemp >= 48.0f) {
+        if (effectiveTier >= 4) {
             newTarget = 1;
-            label = "Critical (48°C+)";
+            label = "Critical";
             delay = 500;
-        } else if (status >= 3 /* SEVERE */ || effectiveTemp >= 45.0f) {
+        } else if (effectiveTier == 3) {
             newTarget = Math.min(2, maxWorkers);
-            label = "Hot (45°C)";
+            label = "Hot";
             delay = 200;
-        } else if (status >= 2 /* MODERATE */ || effectiveTemp >= 42.0f) {
+        } else if (effectiveTier == 2) {
             newTarget = Math.min(3, maxWorkers);
-            label = "Warm (42°C)";
+            label = "Warm";
             delay = 0;
-        } else if (status >= 1 /* LIGHT */ || effectiveTemp >= 39.0f) {
+        } else if (effectiveTier == 1) {
             newTarget = Math.min(4, maxWorkers);
-            label = "Mild (39°C)";
+            label = "Mild";
             delay = 0;
         } else {
             newTarget = maxWorkers;
-            label = "Cool (<39°C)";
+            label = "Cool";
             delay = 0;
         }
 
@@ -175,9 +189,11 @@ public class ThermalGovernor {
         this.stateLabel = label;
 
         if (newTarget != this.targetConcurrency) {
+            final float logBat = batteryTemp;
+            final float logCpu = cpuTemp;
             Logger.printInfo(() -> String.format(Locale.US,
-                    "ThermalGovernor: Scaling concurrency %d -> %d (temp=%.1f°C, status=%d, mode=%s)",
-                    targetConcurrency, newTarget, currentTempC, currentThermalStatus, stateLabel));
+                    "ThermalGovernor: Scaling concurrency %d -> %d (bat=%.1f°C, cpu=%.1f°C, status=%d, mode=%s)",
+                    targetConcurrency, newTarget, logBat, logCpu, currentThermalStatus, stateLabel));
             setTargetConcurrency(newTarget);
         }
     }

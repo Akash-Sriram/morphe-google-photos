@@ -4041,7 +4041,7 @@ public class NativeToolkitDialog {
     private static void copyFile(File src, File dst, java.util.function.LongConsumer progressCallback) throws Exception {
         try (InputStream in = new FileInputStream(src);
              FileOutputStream out = new FileOutputStream(dst)) {
-            byte[] buf = new byte[65536];
+            byte[] buf = new byte[262144];
             int len;
             while ((len = in.read(buf)) > 0) {
                 out.write(buf, 0, len);
@@ -4177,36 +4177,88 @@ public class NativeToolkitDialog {
     private static long downloadRemoteStream(String urlStr, OutputStream out, String authToken,
                                              java.util.function.LongConsumer chunkCallback,
                                              java.util.function.LongConsumer lengthCallback) throws Exception {
-        HttpURLConnection conn = TrustedGoogleMedia.open(urlStr, authToken);
-        int code = conn.getResponseCode();
-        // Public Google CDN media can still be downloaded without credentials.
-        if ((code == 401 || code == 403 || code == 404) && authToken != null) {
-            conn.disconnect();
-            conn = TrustedGoogleMedia.open(urlStr, null);
-            code = conn.getResponseCode();
-        }
-        if (code >= 400) {
-            conn.disconnect();
-            throw new TrustedGoogleMedia.DownloadException(code == 401 || code == 403 ? TrustedGoogleMedia.Reason.AUTH_FAILED : TrustedGoogleMedia.Reason.HTTP_ERROR, "HTTP " + code);
-        }
-        if (lengthCallback != null) {
-            long cl = conn.getContentLengthLong();
-            if (cl > 0) lengthCallback.accept(cl);
-        }
-        long totalWritten = 0;
-        try (InputStream in = conn.getInputStream()) {
-            byte[] buf = new byte[65536];
-            int len;
-            while ((len = in.read(buf)) > 0) {
-                out.write(buf, 0, len);
-                totalWritten += len;
-                if (chunkCallback != null) chunkCallback.accept(len);
+        long totalWritten = 0L;
+        long expectedTotal = -1L;
+        final byte[] buf = new byte[262144];
+        final int maxRangeResumes = 5;
+        int resumeAttempts = 0;
+
+        while (true) {
+            HttpURLConnection conn = TrustedGoogleMedia.open(urlStr, authToken, totalWritten);
+            try {
+                int code = conn.getResponseCode();
+                // Public Google CDN media can still be downloaded without credentials.
+                if ((code == 401 || code == 403 || code == 404) && authToken != null) {
+                    conn.disconnect();
+                    conn = TrustedGoogleMedia.open(urlStr, null, totalWritten);
+                    code = conn.getResponseCode();
+                }
+                if (totalWritten > 0L && code == 416 && expectedTotal > 0L && totalWritten >= expectedTotal) {
+                    out.flush();
+                    return totalWritten;
+                }
+                if (code >= 400) {
+                    throw new TrustedGoogleMedia.DownloadException(
+                            code == 401 || code == 403 ? TrustedGoogleMedia.Reason.AUTH_FAILED : TrustedGoogleMedia.Reason.HTTP_ERROR,
+                            "HTTP " + code);
+                }
+                if (totalWritten > 0L && code != 206) {
+                    // Server ignored Range header; abort cleanly so caller starts fresh without corrupting stream.
+                    throw new IOException("Server does not support HTTP Range resume (HTTP " + code + ")");
+                }
+                if (expectedTotal <= 0L) {
+                    long cl = conn.getContentLengthLong();
+                    if (cl > 0L) {
+                        expectedTotal = (code == 206) ? (totalWritten + cl) : cl;
+                        if (lengthCallback != null) lengthCallback.accept(expectedTotal);
+                    }
+                }
+
+                long passBytes = 0L;
+                try (InputStream in = conn.getInputStream()) {
+                    int len;
+                    while ((len = in.read(buf)) > 0) {
+                        out.write(buf, 0, len);
+                        totalWritten += len;
+                        passBytes += len;
+                        if (chunkCallback != null) chunkCallback.accept(len);
+                    }
+                    out.flush();
+                }
+
+                if (expectedTotal <= 0L || totalWritten >= expectedTotal) {
+                    return totalWritten;
+                }
+
+                // Short read before Content-Length reached — resume seamlessly via HTTP Range
+                if (passBytes > 0L) {
+                    resumeAttempts = 0;
+                }
+                if (resumeAttempts >= maxRangeResumes) {
+                    throw new IOException("Truncated download at " + totalWritten + " / " + expectedTotal + " bytes");
+                }
+                resumeAttempts++;
+                try { Thread.sleep(Math.min(4000L, 1000L * resumeAttempts)); } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Download interrupted during resume", ie);
+                }
+            } catch (IOException ioe) {
+                if (ioe instanceof TrustedGoogleMedia.DownloadException
+                        || totalWritten <= 0L
+                        || isNetworkOutageError(ioe)
+                        || resumeAttempts >= maxRangeResumes) {
+                    throw ioe;
+                }
+                // Mid-stream socket reset/timeout after progress — resume from totalWritten via HTTP Range
+                resumeAttempts++;
+                try { Thread.sleep(Math.min(4000L, 1000L * resumeAttempts)); } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Download interrupted during resume", ie);
+                }
+            } finally {
+                conn.disconnect();
             }
-            out.flush();
-        } finally {
-            conn.disconnect();
         }
-        return totalWritten;
     }
 
     private static void downloadRemoteFile(String urlStr, File dst, String authToken) throws Exception {
@@ -4938,7 +4990,17 @@ public class NativeToolkitDialog {
             };
 
             // ── Dynamic concurrency & worker infrastructure ────────────────────────
-            final int numWorkers = Math.min(6, Math.max(1, items.size()));
+            // Schedule largest files first so multi-GB videos start at t=0 alongside smaller items
+            // instead of becoming single-worker stragglers at the end of a large export.
+            final List<StorageScanner.MediaItem> orderedItems = new ArrayList<>(items);
+            orderedItems.sort((a, b) -> {
+                long sa = a.sizeBytes > 0 ? a.sizeBytes
+                        : (ExportSafety.isVideo(a.filename != null ? a.filename : "", a.mimeType, a.duration) ? 200L * 1024 * 1024 : 5L * 1024 * 1024);
+                long sb = b.sizeBytes > 0 ? b.sizeBytes
+                        : (ExportSafety.isVideo(b.filename != null ? b.filename : "", b.mimeType, b.duration) ? 200L * 1024 * 1024 : 5L * 1024 * 1024);
+                return Long.compare(sb, sa);
+            });
+            final int numWorkers = Math.min(6, Math.max(1, orderedItems.size()));
             final ThermalGovernor thermalGovernor = new ThermalGovernor(numWorkers);
             final ExecutorService workerPool = Executors.newFixedThreadPool(numWorkers);
             final AtomicInteger itemIndex = new AtomicInteger(0);
@@ -5097,8 +5159,8 @@ public class NativeToolkitDialog {
                                 StorageScanner.MediaItem nextItem = retryQueue.poll();
                             if (nextItem == null) {
                                 int idx = itemIndex.getAndIncrement();
-                                if (idx >= items.size()) break;
-                                nextItem = items.get(idx);
+                                if (idx >= orderedItems.size()) break;
+                                nextItem = orderedItems.get(idx);
                             }
                             final StorageScanner.MediaItem item = nextItem;
 
@@ -5154,8 +5216,8 @@ public class NativeToolkitDialog {
                                     continue;
                                 }
 
-                                if (item.quotaBytes > 0) {
-                                    // Quota items: modify EXIF via DedupBreaker to prevent deduplication
+                                if (item.quotaBytes > 0 && !isVideo) {
+                                    // Quota photos (JPEG/PNG): modify EXIF/chunks via DedupBreaker to prevent deduplication
                                     File destFile = File.createTempFile("morphe_export_", ".tmp", activity.getCacheDir());
                                     final AtomicLong chunkBytesAccum = new AtomicLong(0);
                                     java.util.function.LongConsumer chunkCb = (len) -> {
@@ -5191,7 +5253,7 @@ public class NativeToolkitDialog {
                                                         try (InputStream is = activity.getContentResolver().openInputStream(Uri.parse(localDbPath));
                                                              FileOutputStream fos = new FileOutputStream(destFile)) {
                                                             if (is != null) {
-                                                                byte[] buf = new byte[65536];
+                                                                byte[] buf = new byte[262144];
                                                                 int r;
                                                                 while ((r = is.read(buf)) != -1) {
                                                                     fos.write(buf, 0, r);
@@ -5302,11 +5364,17 @@ public class NativeToolkitDialog {
                                         destFile.delete();
                                     }
                                 } else {
-                                    // Non-quota items: Zero-Copy streaming directly to MediaStore
+                                    // Non-quota items AND all videos (including quota videos via streaming ISO-BMFF DedupBreaker):
+                                    // Zero-Copy streaming directly to MediaStore (eliminates 2x disk writes for multi-GB videos)
+                                    final boolean needsIsoBmffDedupTag = (item.quotaBytes > 0 && isVideo);
                                     final AtomicLong itemStreamBytes = new AtomicLong(0);
                                     final boolean[] usedThumbnailFallback = {false};
+                                    final boolean[] dedupTagApplied = {false};
                                     try {
-                                        String pubUri = MediaExport.publishStream(activity, baseName, resolvedMime, out -> {
+                                        String pubUri = MediaExport.publishStream(activity, baseName, resolvedMime, rawOut -> {
+                                            final DedupBreaker.IsoBmffTaggingStream taggingOut = needsIsoBmffDedupTag
+                                                    ? new DedupBreaker.IsoBmffTaggingStream(rawOut) : null;
+                                            final OutputStream out = taggingOut != null ? taggingOut : rawOut;
                                             boolean streamed = false;
                                             // 1. Direct file path
                                             if (item.remoteUrl != null && (item.remoteUrl.startsWith("/") || item.remoteUrl.startsWith("file://"))) {
@@ -5314,7 +5382,7 @@ public class NativeToolkitDialog {
                                                 File localFile = new File(localP);
                                                 if (localFile.exists() && localFile.canRead()) {
                                                     try (InputStream fis = new FileInputStream(localFile)) {
-                                                        byte[] buf = new byte[65536];
+                                                        byte[] buf = new byte[262144];
                                                         int r;
                                                         while ((r = fis.read(buf)) != -1) {
                                                             out.write(buf, 0, r);
@@ -5334,7 +5402,7 @@ public class NativeToolkitDialog {
                                                     if (localDbPath.startsWith("content://")) {
                                                         try (InputStream is = activity.getContentResolver().openInputStream(Uri.parse(localDbPath))) {
                                                             if (is != null) {
-                                                                byte[] buf = new byte[65536];
+                                                                byte[] buf = new byte[262144];
                                                                 int r;
                                                                 while ((r = is.read(buf)) != -1) {
                                                                     out.write(buf, 0, r);
@@ -5349,7 +5417,7 @@ public class NativeToolkitDialog {
                                                          File lf = new File(localDbPath);
                                                         if (lf.exists() && lf.canRead()) {
                                                             try (InputStream fis = new FileInputStream(lf)) {
-                                                                byte[] buf = new byte[65536];
+                                                                byte[] buf = new byte[262144];
                                                                 int r;
                                                                 while ((r = fis.read(buf)) != -1) {
                                                                     out.write(buf, 0, r);
@@ -5365,7 +5433,7 @@ public class NativeToolkitDialog {
                                                 }
                                             }
 
-                                            // 3. Authenticated remote streaming with live per-chunk progress
+                                            // 3. Authenticated remote streaming with live per-chunk progress & in-stream Range resume
                                             if (!streamed && item.remoteUrl != null && TrustedGoogleMedia.isMediaUrl(item.remoteUrl)) {
                                                 String dlUrl = item.remoteUrl;
                                                 if (dlUrl.contains("=")) {
@@ -5389,6 +5457,17 @@ public class NativeToolkitDialog {
                                                         long written = downloadRemoteStream(dlUrl, out, tokenRef[0], chunkCb, lengthCb);
                                                         streamed = written > 0;
                                                     } catch (Throwable t) {
+                                                        if (itemStreamBytes.get() > 0L) {
+                                                            // Partial bytes already written to MediaStore stream — abort this URI cleanly
+                                                            // so MediaExport deletes the partial entry and retryQueue retries on a fresh URI.
+                                                            if (isNetworkOutageError(t)) {
+                                                                wp.paused = true;
+                                                                circuitBreaker.tripAndBlockUntilRestored(dlUrl, isCancelled);
+                                                                wp.paused = false;
+                                                            }
+                                                            if (t instanceof Exception) throw (Exception) t;
+                                                            throw new IOException(t.getMessage(), t);
+                                                        }
                                                         if (isNetworkOutageError(t)) {
                                                             wp.paused = true;
                                                             circuitBreaker.tripAndBlockUntilRestored(dlUrl, isCancelled);
@@ -5415,7 +5494,12 @@ public class NativeToolkitDialog {
                                                                 long written = downloadRemoteStream(dlUrl, out, tokenRef[0], chunkCb2, lengthCb2);
                                                                 streamed = written > 0;
                                                                 if (streamed) break;
-                                                            } catch (Throwable ignored) {}
+                                                            } catch (Throwable tAuthRetry) {
+                                                                if (itemStreamBytes.get() > 0L) {
+                                                                    if (tAuthRetry instanceof Exception) throw (Exception) tAuthRetry;
+                                                                    throw new IOException(tAuthRetry.getMessage(), tAuthRetry);
+                                                                }
+                                                            }
                                                         }
 
                                                         sRetries++;
@@ -5446,8 +5530,14 @@ public class NativeToolkitDialog {
                                             if (!streamed) {
                                                 throw new IOException("Failed to retrieve or stream media content");
                                             }
+                                            if (taggingOut != null) {
+                                                dedupTagApplied[0] = taggingOut.appendTagIfValid("morphe-reupload:" + item.dedupKey);
+                                            }
                                         });
 
+                                        if (needsIsoBmffDedupTag && !dedupTagApplied[0]) {
+                                            unchangedPaths.add(pubUri);
+                                        }
                                         long writtenBytes = itemStreamBytes.get();
                                         // totalBytesDownloaded already updated per-chunk; don't double-add
                                         exportedPaths.add(pubUri);
@@ -5457,6 +5547,11 @@ public class NativeToolkitDialog {
                                         }
                                         itemSucceeded = true;
                                     } catch (Throwable t) {
+                                        long partialWritten = itemStreamBytes.getAndSet(0L);
+                                        if (partialWritten > 0L) {
+                                            totalBytesDownloaded.addAndGet(-partialWritten);
+                                            wp.itemBytes.set(0L);
+                                        }
                                         itemError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
                                     }
                                 }
@@ -5499,8 +5594,8 @@ public class NativeToolkitDialog {
 
                 if (isCancelled[0]) {
                     int nextIdx = itemIndex.get();
-                    for (int j = nextIdx; j < items.size(); j++) {
-                        StorageScanner.MediaItem skippedItem = items.get(j);
+                    for (int j = nextIdx; j < orderedItems.size(); j++) {
+                        StorageScanner.MediaItem skippedItem = orderedItems.get(j);
                         failures.add(new ExportFailure(skippedItem, skippedItem.filename, "Export cancelled by user"));
                     }
                 }

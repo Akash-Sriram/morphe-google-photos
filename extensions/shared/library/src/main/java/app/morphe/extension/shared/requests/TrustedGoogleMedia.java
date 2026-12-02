@@ -45,6 +45,14 @@ public final class TrustedGoogleMedia {
 
     /** Validate every redirect before opening a connection or attaching credentials. */
     public static HttpURLConnection open(String value, String token) throws IOException {
+        return open(value, token, 0L);
+    }
+
+    /**
+     * Validate every redirect before opening a connection or attaching credentials,
+     * optionally requesting a byte-range resume starting at {@code rangeStart}.
+     */
+    public static HttpURLConnection open(String value, String token, long rangeStart) throws IOException {
         String credentialHost = parseHttps(value) == null ? "" : parseHttps(value).getHost();
         for (int redirects = 0; redirects <= 5; redirects++) {
             if (!isMediaUrl(value)) throw new DownloadException(Reason.UNTRUSTED_HOST, "update the patch if Google changed its media host");
@@ -54,6 +62,9 @@ public final class TrustedGoogleMedia {
             connection.setReadTimeout(60000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)");
+            if (rangeStart > 0L) {
+                connection.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+            }
             try {
                 int status = connection.getResponseCode();
                 if ((status == 401 || status == 403) && token != null && !token.isEmpty()
@@ -65,6 +76,9 @@ public final class TrustedGoogleMedia {
                     connection.setInstanceFollowRedirects(false);
                     connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)");
                     connection.setRequestProperty("Authorization", "Bearer " + token);
+                    if (rangeStart > 0L) {
+                        connection.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+                    }
                     status = connection.getResponseCode();
                 }
                 if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308) {
