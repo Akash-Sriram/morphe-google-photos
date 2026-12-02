@@ -1,3 +1,13 @@
+## [1.20.0-dev.1](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0...v1.20.0-dev.1) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Toolkit:** clarify error when trashing shared-only items ([ea80232](https://github.com/Akash-Sriram/morphe-google-photos/commit/ea8023226762303df2fdff804e34d347ff905d45))
+
+### 🚀 Updated App Support
+
+* **Google Photos - Compat:** next app version release ([afa0a41](https://github.com/Akash-Sriram/morphe-google-photos/commit/afa0a410d18afab397379616bdd9124466fbcf5a))
+
 ## [1.19.0](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.18.0...v1.19.0) (2026-12-02)
 
 ### 🐛 Bug Fixes
