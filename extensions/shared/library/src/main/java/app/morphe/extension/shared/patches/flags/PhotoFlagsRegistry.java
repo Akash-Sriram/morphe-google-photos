@@ -32,8 +32,13 @@ public final class PhotoFlagsRegistry {
         public final String triggerTarget;
         public final FlagType type;
         public final Object defaultValue;
+        public final int sinceVersion;
 
         public CuratedFlag(String key, String title, String description, String category, String triggerTarget, FlagType type, Object defaultValue) {
+            this(key, title, description, category, triggerTarget, type, defaultValue, 1);
+        }
+
+        public CuratedFlag(String key, String title, String description, String category, String triggerTarget, FlagType type, Object defaultValue, int sinceVersion) {
             this.key = key;
             this.title = title;
             this.description = description;
@@ -41,6 +46,7 @@ public final class PhotoFlagsRegistry {
             this.triggerTarget = triggerTarget;
             this.type = type;
             this.defaultValue = defaultValue;
+            this.sinceVersion = sinceVersion;
         }
 
         public boolean isBoolean() {
@@ -56,6 +62,7 @@ public final class PhotoFlagsRegistry {
         }
     }
 
+    public static final int CURATED_VERSION = 2;
     public static final List<CuratedFlag> CURATED_FLAGS = new ArrayList<>();
     public static final Map<String, CuratedFlag> FLAG_MAP = new LinkedHashMap<>();
     public static final Map<String, String> CATEGORY_TRIGGERS = new LinkedHashMap<>();
@@ -66,6 +73,7 @@ public final class PhotoFlagsRegistry {
         CATEGORY_TRIGGERS.put("🎞️ Create Tab: Motion & Animation", "⚡ Triggers: Animation tool card, burst loop generator & motion photo stabilizer pill");
         CATEGORY_TRIGGERS.put("🧭 Modern Navigation & Filters", "⚡ Triggers: \"On this device\" media filter pill & local photo isolation");
         CATEGORY_TRIGGERS.put("🎬 Create Tab & Reels Remix Hub", "⚡ Triggers: Modern AuraTab storefront, video remix recipes & Reels-style preview cards");
+        CATEGORY_TRIGGERS.put("✨ Memories: Explore & Games", "⚡ Triggers: Stacked Memories Explore (Video Lane) feed & Photo Puzzle mini-game card");
         CATEGORY_TRIGGERS.put("⭕ OneGoogle: Subscriber Avatar Rings", "⚡ Triggers: Modern Blue Gemini Aura subscriber ring around avatar");
         initFlags();
     }
@@ -104,12 +112,20 @@ public final class PhotoFlagsRegistry {
         register("45850306", "Video Remix Preset: Background Swap", "Neural video background replacement templates (Villa, Sunset).", "🎬 Create Tab & Reels Remix Hub", "Background Swap", FlagType.BOOLEAN, Boolean.TRUE);
         register("45850307", "Video Remix Preset: Outfit & Style", "Outfit try-on and generative style transfer templates.", "🎬 Create Tab & Reels Remix Hub", "Outfit Transfer", FlagType.BOOLEAN, Boolean.TRUE);
 
+        // ✨ Memories: Explore & Games (2 Flags)
+        register("45763041", "Memories Explore (Video Lane)", "Adds the stacked 'Explore' card in the Memories carousel for a personalized Reels-style swipeable feed of your videos (requires 50+ backed-up videos after sync).", "✨ Memories: Explore & Games", "Video Lane Explore Tile", FlagType.BOOLEAN, Boolean.TRUE, 2);
+        register("45762615", "Memories Photo Puzzle (Kuma)", "Adds the interactive 'Photo Puzzle — Let's play' mini-game card to the Memories carousel.", "✨ Memories: Explore & Games", "Photo Puzzle Game Card", FlagType.BOOLEAN, Boolean.TRUE, 2);
+
         // ⭕ OneGoogle: Subscriber Avatar Rings (1 Flag)
         register("45781251", "Google One Blue Aura Ring (Gemini Style)", "Enables the modern blue gradient aura ring for Google One instead of the classic 4-color multi-color ring.", "⭕ OneGoogle: Subscriber Avatar Rings", "Google One Blue Ring", FlagType.BOOLEAN, Boolean.TRUE);
     }
 
     private static void register(String key, String title, String description, String category, String triggerTarget, FlagType type, Object defaultValue) {
-        CuratedFlag flag = new CuratedFlag(key, title, description, category, triggerTarget, type, defaultValue);
+        register(key, title, description, category, triggerTarget, type, defaultValue, 1);
+    }
+
+    private static void register(String key, String title, String description, String category, String triggerTarget, FlagType type, Object defaultValue, int sinceVersion) {
+        CuratedFlag flag = new CuratedFlag(key, title, description, category, triggerTarget, type, defaultValue, sinceVersion);
         CURATED_FLAGS.add(flag);
         FLAG_MAP.put(key, flag);
     }
@@ -142,20 +158,39 @@ public final class PhotoFlagsRegistry {
     public static void applyCuratedDefaults(SharedPreferences prefs) {
         SharedPreferences.Editor edit = prefs.edit();
         for (CuratedFlag f : CURATED_FLAGS) {
-            if (f.defaultValue instanceof Boolean) {
-                edit.putBoolean(f.key, (Boolean) f.defaultValue);
-            } else if (f.defaultValue instanceof Long) {
-                edit.putLong(f.key, (Long) f.defaultValue);
-            } else if (f.defaultValue instanceof Integer) {
-                edit.putInt(f.key, (Integer) f.defaultValue);
-            } else if (f.defaultValue instanceof Float) {
-                edit.putFloat(f.key, (Float) f.defaultValue);
-            } else if (f.defaultValue instanceof String) {
-                edit.putString(f.key, (String) f.defaultValue);
-            }
+            putFlagDefault(edit, f);
         }
         edit.putBoolean("_presets_loaded", true);
         edit.commit();
+    }
+
+    public static int applyCuratedDefaultsSince(SharedPreferences prefs, int lastSeededVersion) {
+        int applied = 0;
+        SharedPreferences.Editor edit = prefs.edit();
+        for (CuratedFlag f : CURATED_FLAGS) {
+            if (f.sinceVersion > lastSeededVersion) {
+                putFlagDefault(edit, f);
+                applied++;
+            }
+        }
+        if (applied > 0) {
+            edit.commit();
+        }
+        return applied;
+    }
+
+    private static void putFlagDefault(SharedPreferences.Editor edit, CuratedFlag f) {
+        if (f.defaultValue instanceof Boolean) {
+            edit.putBoolean(f.key, (Boolean) f.defaultValue);
+        } else if (f.defaultValue instanceof Long) {
+            edit.putLong(f.key, (Long) f.defaultValue);
+        } else if (f.defaultValue instanceof Integer) {
+            edit.putInt(f.key, (Integer) f.defaultValue);
+        } else if (f.defaultValue instanceof Float) {
+            edit.putFloat(f.key, (Float) f.defaultValue);
+        } else if (f.defaultValue instanceof String) {
+            edit.putString(f.key, (String) f.defaultValue);
+        }
     }
 
     public static void applyAll26Defaults(SharedPreferences prefs) {
