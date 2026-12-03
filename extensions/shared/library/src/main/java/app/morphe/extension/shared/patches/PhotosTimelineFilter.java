@@ -513,10 +513,13 @@ public final class PhotosTimelineFilter {
                 activity,
                 "Customize Timeline Folders",
                 root,
-                "Apply & Save",
+                "Apply & Restart",
                 () -> {
-                    setSelectedCustomBucketIds(activity, workingSet);
-                    Toast.makeText(activity, "Timeline folders updated! Pull down on Photos tab to refresh.", Toast.LENGTH_SHORT).show();
+                    if (!workingSet.equals(currentlySelected)) {
+                        setSelectedCustomBucketIds(activity, workingSet);
+                        Toast.makeText(activity, "Timeline folders updated! Restarting Photos...", Toast.LENGTH_SHORT).show();
+                        Utils.restartApp(activity);
+                    }
                 }
         ).show();
     }
