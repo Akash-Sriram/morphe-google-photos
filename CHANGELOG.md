@@ -1,3 +1,12 @@
+## [1.20.0-dev.2](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.1...v1.20.0-dev.2) (2026-12-03)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Patches:** append nop after bare trailing smali labels ([#103](https://github.com/Akash-Sriram/morphe-google-photos/issues/103), [#105](https://github.com/Akash-Sriram/morphe-google-photos/issues/105)) ([a8294e1](https://github.com/Akash-Sriram/morphe-google-photos/commit/a8294e115881be146b72300ca6da16ffe4ad3e7b))
+* **Google Photos - Repo:** restore patches-bundle.png and add regression CI ([#14](https://github.com/Akash-Sriram/morphe-google-photos/issues/14)) ([cdbf29b](https://github.com/Akash-Sriram/morphe-google-photos/commit/cdbf29b0cbd06e36ab4df7d1f1983a20892cb3ed))
+* **Google Photos - Timeline:** automatically restart Photos when timeline folders change ([#106](https://github.com/Akash-Sriram/morphe-google-photos/issues/106)) ([b0ad4bf](https://github.com/Akash-Sriram/morphe-google-photos/commit/b0ad4bfead1eb887bbb99aa732bda9ca7e8c836d))
+* **Google Photos - Timeline:** harden v8.3 folder filtering, cloud visibility, and WAL cache invalidation ([#106](https://github.com/Akash-Sriram/morphe-google-photos/issues/106)) ([7de21ce](https://github.com/Akash-Sriram/morphe-google-photos/commit/7de21ce46efade0a7e33332e5e08c945ccf786e9))
+
 ## [1.20.0-dev.1](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0...v1.20.0-dev.1) (2026-12-02)
 
 ### 🐛 Bug Fixes
