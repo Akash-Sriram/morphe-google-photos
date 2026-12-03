@@ -222,8 +222,9 @@ public final class FixRegressionTest {
                         && timelineFilter.contains("ENABLE_WRITE_AHEAD_LOGGING")
                         && timelineFilter.contains("PRAGMA wal_checkpoint(TRUNCATE)")
                         && timelineFilter.contains(".commit()")
-                        && timelineFilter.contains("\"all_photos\""),
-                "PhotosTimelineFilter missing WAL-safe grid cache clear / all_photos invalidation (#106)");
+                        && timelineFilter.contains("\"all_photos\"")
+                        && timelineFilter.contains("Utils.restartApp(activity)"),
+                "PhotosTimelineFilter missing WAL-safe grid cache clear / restart (#106)");
     }
 
     public static void main(String[] args) throws Exception {
