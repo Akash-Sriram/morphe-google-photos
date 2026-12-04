@@ -50,7 +50,9 @@ import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.Switch;
 import android.graphics.drawable.Drawable;
+import java.util.Locale;
 
 public final class PhotosModelSeeder {
     private static final Object LOCK = new Object();
@@ -59,6 +61,8 @@ public final class PhotosModelSeeder {
 
     private static final String MDD_MODELS_REL_PATH = "datadownload/shared/public";
     private static final String SHARED_PREFS_DIR_NAME = "shared_prefs";
+    private static final String PREFS_NAME = "morphe_settings";
+    public static final String PREF_KEY_AUTO_DOWNLOAD_MODELS = "morphe_ai_models_auto_download";
     private static final String MDD_GROUPS_XML = "gms_icing_mdd_groups.xml";
     private static final String MDD_FILES_XML = "gms_icing_mdd_shared_files.xml";
 
@@ -167,8 +171,111 @@ public final class PhotosModelSeeder {
     }
 
     public static volatile boolean isModelPatchEnabled = false;
+    private static volatile Boolean sCachedAutoDownloadEnabled = null;
+    private static volatile boolean sDownloadCancelled = false;
     // 3 parallel download threads: fast enough to complete quickly, low enough not to starve photo sync
     private static final int DOWNLOAD_PARALLELISM = 3;
+
+    public static boolean isAutoDownloadEnabled() {
+        return isAutoDownloadEnabled(Utils.getContextOrNull());
+    }
+
+    public static boolean isAutoDownloadEnabled(Context context) {
+        Boolean cached = sCachedAutoDownloadEnabled;
+        if (cached != null) return cached;
+        try {
+            Context ctx = context != null ? context : Utils.getContextOrNull();
+            if (ctx != null) {
+                boolean value = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(PREF_KEY_AUTO_DOWNLOAD_MODELS, true);
+                sCachedAutoDownloadEnabled = value;
+                return value;
+            }
+        } catch (Throwable ignored) {}
+        return true;
+    }
+
+    public static void setAutoDownloadEnabled(Context context, boolean enabled) {
+        sCachedAutoDownloadEnabled = enabled;
+        sDownloadCancelled = !enabled;
+        if (context != null) {
+            try {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(PREF_KEY_AUTO_DOWNLOAD_MODELS, enabled)
+                        .commit();
+            } catch (Throwable t) {
+                Logger.printException(() -> "PhotosModelSeeder: Failed saving auto-download pref", t);
+            }
+            if (!enabled) {
+                try {
+                    File modelsDir = new File(context.getFilesDir(), MDD_MODELS_REL_PATH);
+                    if (modelsDir.exists()) {
+                        CdnAssetDownloader.lockDirectory(modelsDir);
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    public static long getCachedModelsSizeBytes(Context context) {
+        if (context == null) return 0L;
+        File modelsDir = new File(context.getFilesDir(), MDD_MODELS_REL_PATH);
+        if (!modelsDir.exists() || !modelsDir.isDirectory()) return 0L;
+        long total = 0L;
+        File[] files = modelsDir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f != null && f.isFile()) {
+                    total += Math.max(0L, f.length());
+                }
+            }
+        }
+        return total;
+    }
+
+    private static String formatStorageBytes(long bytes) {
+        if (bytes <= 0L) return "0 B";
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f KB", bytes / 1024.0);
+        }
+        if (bytes < 1024L * 1024L * 1024L) {
+            return String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0));
+        }
+        return String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0));
+    }
+
+    /**
+     * Deletes all cached MDD AI model files to reclaim storage and pauses startup auto-download.
+     * Directory remains locked read-only while auto-download is off so GMS/MDD cannot silently refill it.
+     */
+    public static long deleteCachedModels(Context context) {
+        if (context == null) return 0L;
+        Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        setAutoDownloadEnabled(appContext, false);
+        isSeeded = false;
+
+        long freedBytes = 0L;
+        File modelsDir = new File(appContext.getFilesDir(), MDD_MODELS_REL_PATH);
+        if (modelsDir.exists() && modelsDir.isDirectory()) {
+            CdnAssetDownloader.unlockDirectory(modelsDir);
+            File[] files = modelsDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f != null && f.isFile()) {
+                        long len = Math.max(0L, f.length());
+                        if (f.delete()) {
+                            freedBytes += len;
+                        }
+                    }
+                }
+            }
+            CdnAssetDownloader.lockDirectory(modelsDir);
+        }
+        final long finalFreed = freedBytes;
+        Logger.printInfo(() -> "PhotosModelSeeder: Deleted cached AI models (" + formatStorageBytes(finalFreed) + " freed)");
+        return freedBytes;
+    }
 
     private static volatile boolean sCrashGuardInstalled = false;
 
@@ -272,14 +379,30 @@ public final class PhotosModelSeeder {
     }
 
     public static void ensureSeeded(Context context) {
-        if (!isModelPatchEnabled) return;
+        ensureSeededInternal(context, false);
+    }
+
+    public static void seedAllManuallyAsync(Context context) {
+        if (context == null) return;
+        final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+        sDownloadCancelled = false;
+        Thread worker = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+            ensureSeededInternal(appContext, true);
+        }, "PhotosModelManualSeed");
+        worker.setPriority(Thread.MIN_PRIORITY);
+        worker.start();
+    }
+
+    private static void ensureSeededInternal(Context context, boolean forceDownload) {
+        if (!isModelPatchEnabled && !forceDownload) return;
         if (context == null) return;
         String pkg = context.getPackageName();
         if (pkg == null || !pkg.contains("photos")) return;
-        if (isSeeded) return;
+        if (isSeeded && !forceDownload) return;
 
         synchronized (LOCK) {
-            if (isSeeded) return;
+            if (isSeeded && !forceDownload) return;
 
             try {
                 File filesDir = context.getFilesDir();
@@ -305,6 +428,20 @@ public final class PhotosModelSeeder {
                 boolean manifestsComplete = groupsOk && sharedFilesOk && migrationsOk;
                 boolean hasZeroBytes = hasZeroByteFiles(targetModelsDir);
 
+                // Inject manifest registry immediately if any manifest is missing or incomplete
+                if (!manifestsComplete) {
+                    Logger.printInfo(() -> "PhotosModelSeeder: Injecting/patching complete MDD manifests into shared_prefs for " + pkg);
+                    CdnAssetDownloader.unlockDirectory(prefsDir);
+                    injectManifests(prefsDir, pkg);
+                }
+
+                if (!forceDownload && !isAutoDownloadEnabled(context)) {
+                    Logger.printInfo(() -> "PhotosModelSeeder: Auto-download is disabled by user preference; skipping startup model download.");
+                    if (!targetModelsDir.exists()) targetModelsDir.mkdirs();
+                    CdnAssetDownloader.lockDirectory(targetModelsDir);
+                    return;
+                }
+
                 Logger.printInfo(() -> "PhotosModelSeeder: ensureSeeded() called for " + pkg + ". Current models count=" + modelCount +
                         ", expected=" + expected + ", manifestsComplete=" + manifestsComplete +
                         " (groups=" + groupsOk + ", files=" + sharedFilesOk + ", mig=" + migrationsOk + "), hasZeroBytes=" + hasZeroBytes);
@@ -314,13 +451,7 @@ public final class PhotosModelSeeder {
                     return;
                 }
 
-                // Inject manifest registry immediately if any manifest is missing or incomplete
-                if (!manifestsComplete) {
-                    Logger.printInfo(() -> "PhotosModelSeeder: Injecting/patching complete MDD manifests into shared_prefs for " + pkg);
-                    CdnAssetDownloader.unlockDirectory(prefsDir);
-                    injectManifests(prefsDir, pkg);
-                }
-
+                sDownloadCancelled = false;
                 startDynamicDownload(context, targetModelsDir, prefsDir);
 
             } catch (Throwable t) {
@@ -438,6 +569,7 @@ public final class PhotosModelSeeder {
                     final String expectedSha = fileToSha.get(filename);
                     pool.submit(() -> {
                         try {
+                            if (sDownloadCancelled) return;
                             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
                             File dest = new File(targetModelsDir, filename);
                             if (CdnAssetDownloader.download(urlStr, dest, expectedSha)) {
@@ -455,11 +587,14 @@ public final class PhotosModelSeeder {
                 latch.await(); // wait for all downloads to finish
 
                 final int finalDownloaded = downloaded.get();
-                if (finalDownloaded >= total) {
+                if (!sDownloadCancelled && finalDownloaded >= total) {
                     injectManifests(prefsDir, context.getPackageName());
                     CdnAssetDownloader.lockDirectory(targetModelsDir);
                     isSeeded = true;
                     Logger.printInfo(() -> "PhotosModelSeeder: All " + finalDownloaded + " models downloaded and seeded.");
+                } else if (sDownloadCancelled) {
+                    CdnAssetDownloader.lockDirectory(targetModelsDir);
+                    Logger.printInfo(() -> "PhotosModelSeeder: Background download stopped because auto-download was disabled.");
                 } else {
                     Logger.printInfo(() -> "PhotosModelSeeder: Downloaded " + finalDownloaded + " of " + total + " models.");
                 }
@@ -468,6 +603,9 @@ public final class PhotosModelSeeder {
                 Logger.printInfo(() -> "PhotosModelSeeder: Parallel download failed: " + t.getMessage());
             } finally {
                 isDownloading = false;
+                if (!isAutoDownloadEnabled(context)) {
+                    CdnAssetDownloader.lockDirectory(targetModelsDir);
+                }
             }
         }, "PhotosModelCoordinator");
         coordinator.setPriority(Thread.MIN_PRIORITY);
@@ -1085,34 +1223,72 @@ public final class PhotosModelSeeder {
         sumCard.setPadding(cPad, cPad, cPad, cPad);
 
         File modelsDir = new File(activity.getFilesDir(), MDD_MODELS_REL_PATH);
-        int currentCount = countModelsInDir(modelsDir);
         int expectedTotal = getExpectedModelCount();
-        boolean hasZero = hasZeroByteFiles(modelsDir);
 
         TextView tvStatus = new TextView(activity);
         tvStatus.setTextSize(15f);
         tvStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        if (currentCount >= expectedTotal && expectedTotal > 0 && !hasZero) {
-            tvStatus.setText(currentCount + " / " + expectedTotal + " Models Installed (Healthy)");
-            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
-        } else if (hasZero) {
-            tvStatus.setText("Corrupted or truncated models detected");
-            tvStatus.setTextColor(MorpheUiPrimitives.dangerFg(theme));
-        } else {
-            tvStatus.setText(currentCount + " / " + expectedTotal + " Models Cached (Incomplete)");
-            tvStatus.setTextColor(warningColor);
-        }
         sumCard.addView(tvStatus);
 
         TextView tvHealthDetail = new TextView(activity);
-        tvHealthDetail.setText("SHA-1 integrity verification backed by Google MDD manifests.");
         tvHealthDetail.setTextSize(12.5f);
         tvHealthDetail.setTextColor(theme.textSecondary);
         tvHealthDetail.setPadding(0, (int) (4 * density), 0, (int) (12 * density));
         sumCard.addView(tvHealthDetail);
 
+        // Auto-download toggle row (keeps Morphe Settings clean while giving full storage control)
+        LinearLayout autoDlRow = new LinearLayout(activity);
+        autoDlRow.setOrientation(LinearLayout.HORIZONTAL);
+        autoDlRow.setGravity(Gravity.CENTER_VERTICAL);
+        autoDlRow.setMinimumHeight((int) (52 * density));
+        autoDlRow.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                theme.card, theme.cardBorder, (int) Math.max(1, density), 12 * density));
+        autoDlRow.setPadding((int) (12 * density), (int) (10 * density), (int) (12 * density), (int) (10 * density));
+        LinearLayout.LayoutParams adLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        adLp.bottomMargin = (int) (12 * density);
+        autoDlRow.setLayoutParams(adLp);
+
+        LinearLayout adTextCol = new LinearLayout(activity);
+        adTextCol.setOrientation(LinearLayout.VERTICAL);
+        adTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView tvAutoTitle = new TextView(activity);
+        tvAutoTitle.setText("Auto-download AI models");
+        tvAutoTitle.setTextSize(13.5f);
+        tvAutoTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvAutoTitle.setTextColor(theme.textPrimary);
+        adTextCol.addView(tvAutoTitle);
+
+        TextView tvAutoSub = new TextView(activity);
+        tvAutoSub.setTextSize(11.5f);
+        tvAutoSub.setTextColor(theme.textSecondary);
+        adTextCol.addView(tvAutoSub);
+        autoDlRow.addView(adTextCol);
+
+        Switch swAutoDownload = new Switch(activity);
+        boolean initialAutoDl = isAutoDownloadEnabled(activity);
+        swAutoDownload.setChecked(initialAutoDl);
+        tvAutoSub.setText(initialAutoDl
+                ? "ON — Seeds missing editing models automatically"
+                : "OFF — Paused to save device storage");
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        swLp.leftMargin = (int) (8 * density);
+        swAutoDownload.setLayoutParams(swLp);
+        autoDlRow.addView(swAutoDownload);
+        autoDlRow.setClickable(true);
+        autoDlRow.setFocusable(true);
+        autoDlRow.setOnClickListener(v -> swAutoDownload.setChecked(!swAutoDownload.isChecked()));
+        sumCard.addView(autoDlRow);
+
+        // Action Buttons Row: Health Check & Repair + Delete Cached Models
+        LinearLayout actionRow = new LinearLayout(activity);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView btnHealthCheck = new TextView(activity);
-        btnHealthCheck.setText("Run Health Check & Self-Repair");
+        btnHealthCheck.setText("Check & Repair");
         btnHealthCheck.setTextSize(13f);
         btnHealthCheck.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         btnHealthCheck.setTextColor(theme.onPrimary);
@@ -1123,9 +1299,73 @@ public final class PhotosModelSeeder {
         btnHealthCheck.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
         btnHealthCheck.setClickable(true);
         btnHealthCheck.setFocusable(true);
-        sumCard.addView(btnHealthCheck);
+        LinearLayout.LayoutParams bhLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        bhLp.rightMargin = (int) (8 * density);
+        btnHealthCheck.setLayoutParams(bhLp);
+        actionRow.addView(btnHealthCheck);
+
+        TextView btnDeleteCached = new TextView(activity);
+        btnDeleteCached.setText("Delete Cached");
+        btnDeleteCached.setTextSize(13f);
+        btnDeleteCached.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnDeleteCached.setTextColor(MorpheUiPrimitives.dangerFg(theme));
+        btnDeleteCached.setGravity(Gravity.CENTER);
+        btnDeleteCached.setMinimumHeight((int) (44 * density));
+        btnDeleteCached.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                MorpheUiPrimitives.dangerBg(theme), 0x22FFFFFF, MorpheUiPrimitives.dangerFg(theme),
+                (int) Math.max(1, density), 12 * density));
+        btnDeleteCached.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
+        btnDeleteCached.setClickable(true);
+        btnDeleteCached.setFocusable(true);
+        actionRow.addView(btnDeleteCached);
+        sumCard.addView(actionRow);
 
         body.addView(sumCard);
+
+        final boolean[] ignoreSwitchCallback = new boolean[]{false};
+        final Runnable[] refreshSummary = new Runnable[1];
+        refreshSummary[0] = () -> {
+            int curCount = countModelsInDir(modelsDir);
+            boolean curHasZero = hasZeroByteFiles(modelsDir);
+            long cachedBytes = getCachedModelsSizeBytes(activity);
+            boolean autoDl = isAutoDownloadEnabled(activity);
+
+            if (curCount >= expectedTotal && expectedTotal > 0 && !curHasZero) {
+                tvStatus.setText(curCount + " / " + expectedTotal + " Models Installed (Healthy)");
+                tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
+            } else if (curHasZero) {
+                tvStatus.setText("Corrupted or truncated models detected");
+                tvStatus.setTextColor(MorpheUiPrimitives.dangerFg(theme));
+            } else if (!autoDl && curCount == 0) {
+                tvStatus.setText("0 / " + expectedTotal + " Models Cached (Paused)");
+                tvStatus.setTextColor(theme.textSecondary);
+            } else {
+                tvStatus.setText(curCount + " / " + expectedTotal + " Models Cached (Incomplete)");
+                tvStatus.setTextColor(warningColor);
+            }
+
+            tvHealthDetail.setText((cachedBytes > 0L
+                    ? formatStorageBytes(cachedBytes) + " cached on device • "
+                    : "No cached model files • ") + "SHA-1 verified against MDD manifests.");
+
+            tvAutoSub.setText(autoDl
+                    ? "ON — Seeds missing editing models automatically"
+                    : "OFF — Paused to save device storage");
+
+            boolean hasFilesToDelete = cachedBytes > 0L;
+            btnDeleteCached.setEnabled(hasFilesToDelete);
+            btnDeleteCached.setAlpha(hasFilesToDelete ? 1.0f : 0.45f);
+        };
+        refreshSummary[0].run();
+
+        swAutoDownload.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            if (ignoreSwitchCallback[0]) return;
+            setAutoDownloadEnabled(activity, isChecked);
+            refreshSummary[0].run();
+            Toast.makeText(activity, isChecked
+                    ? "Auto-download AI models enabled"
+                    : "Auto-download paused — cached storage stays capped", Toast.LENGTH_SHORT).show();
+        });
 
         // Scrollable Groups List
         ScrollView sv = new ScrollView(activity);
@@ -1228,14 +1468,12 @@ public final class PhotosModelSeeder {
                         new Thread(() -> {
                             boolean success = downloadGroup(activity, groupName);
                             activity.runOnUiThread(() -> {
-                                int newCount = countModelsInDir(modelsDir);
-                                tvStatus.setText(newCount + " / " + expectedTotal + " Models Installed");
-                                tvStatus.setTextColor(newCount >= expectedTotal ? MorpheUiPrimitives.successFg(theme) : warningColor);
                                 if (success) {
                                     Toast.makeText(activity, "Repaired group: " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 } else {
                                     Toast.makeText(activity, "Failed to repair some models for " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 }
+                                refreshSummary[0].run();
                                 refreshGroups[0].run();
                             });
                         }).start();
@@ -1259,14 +1497,12 @@ public final class PhotosModelSeeder {
                         new Thread(() -> {
                             boolean success = downloadGroup(activity, groupName);
                             activity.runOnUiThread(() -> {
-                                int newCount = countModelsInDir(modelsDir);
-                                tvStatus.setText(newCount + " / " + expectedTotal + " Models Installed");
-                                tvStatus.setTextColor(newCount >= expectedTotal ? MorpheUiPrimitives.successFg(theme) : warningColor);
                                 if (success) {
                                     Toast.makeText(activity, "Installed group: " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 } else {
                                     Toast.makeText(activity, "Failed to download some models for " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 }
+                                refreshSummary[0].run();
                                 refreshGroups[0].run();
                             });
                         }).start();
@@ -1296,20 +1532,46 @@ public final class PhotosModelSeeder {
                     activity.runOnUiThread(() -> {
                         btnHealthCheck.setEnabled(true);
                         btnHealthCheck.setText("Integrity Verified");
+                        refreshSummary[0].run();
                         if (finalReport != null && finalReport.isAllHealthy()) {
-                            tvStatus.setText("All " + finalReport.totalExpected + " Models Verified Healthy");
-                            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
                             Toast.makeText(activity, "All on-device AI models passed integrity check", Toast.LENGTH_LONG).show();
-                        } else {
-                            int healthy = finalReport != null ? finalReport.healthyCount : 0;
-                            int total = finalReport != null ? finalReport.totalExpected : expectedTotal;
-                            tvStatus.setText(healthy + " / " + total + " Models Verified Healthy");
-                            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
                         }
                         refreshGroups[0].run();
                     });
                 }
             });
+        });
+
+        btnDeleteCached.setOnClickListener(v -> {
+            long bytesToFree = getCachedModelsSizeBytes(activity);
+            String sizeLabel = formatStorageBytes(bytesToFree);
+            PhenotypeFlagManager.createM3MessageDialog(
+                    activity,
+                    "Delete Cached AI Models?",
+                    "This deletes all cached on-device editing models (" + sizeLabel + ") and pauses automatic downloads.\n\n" +
+                            "• Library browsing, backup, and exports work normally.\n" +
+                            "• Editing tools (Magic Eraser, Unblur, Relight) can re-download models on demand anytime.",
+                    "Delete Models",
+                    () -> {
+                        btnDeleteCached.setEnabled(false);
+                        btnDeleteCached.setText("Deleting...");
+                        new Thread(() -> {
+                            long freed = deleteCachedModels(activity);
+                            activity.runOnUiThread(() -> {
+                                ignoreSwitchCallback[0] = true;
+                                swAutoDownload.setChecked(false);
+                                ignoreSwitchCallback[0] = false;
+                                btnDeleteCached.setText("Delete Cached");
+                                refreshSummary[0].run();
+                                refreshGroups[0].run();
+                                Toast.makeText(activity,
+                                        "Freed " + formatStorageBytes(freed) + " of cached AI models",
+                                        Toast.LENGTH_LONG).show();
+                            });
+                        }, "PhotosModelDelete").start();
+                    },
+                    true
+            ).show();
         });
 
         // Primary Footer CTA
@@ -1328,7 +1590,7 @@ public final class PhotosModelSeeder {
         btnDownloadAll.setOnClickListener(v -> {
             btnDownloadAll.setText("Healing models in background...");
             btnDownloadAll.setEnabled(false);
-            enableAndEnsureSeeded(activity);
+            seedAllManuallyAsync(activity);
             Toast.makeText(activity, "Started background verification and download for all AI models", Toast.LENGTH_LONG).show();
             dialog.dismiss();
         });

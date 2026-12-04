@@ -354,6 +354,7 @@ public final class FixRegressionTest {
                         && !settingsScreen.contains("Toolkit & Storage")
                         && !settingsScreen.contains("Open Google Photos Toolkit")
                         && !settingsScreen.contains("Backup Spoof\\n")
+                        && !settingsScreen.contains("morphe_ai_models_auto_download")
                         && !settingsScreen.contains("Toolkit: Ready")
                         && !settingsScreen.contains("On-Device AI: OK"),
                 "MorpheSettingsScreen missing live status hero/search/hub switcher or retaining duplicate/stale rows");
@@ -363,8 +364,14 @@ public final class FixRegressionTest {
                 StandardCharsets.UTF_8);
         check(modelSeeder.contains("Theme.get(activity)")
                         && !modelSeeder.contains("0xFF1E1F22")
-                        && !modelSeeder.contains("🤖"),
-                "PhotosModelSeeder missing unified OLED/Light Theme or retaining legacy emojis");
+                        && !modelSeeder.contains("🤖")
+                        && modelSeeder.contains("PREF_KEY_AUTO_DOWNLOAD_MODELS")
+                        && modelSeeder.contains("isAutoDownloadEnabled(")
+                        && modelSeeder.contains("setAutoDownloadEnabled(")
+                        && modelSeeder.contains("deleteCachedModels(")
+                        && modelSeeder.contains("\"Auto-download AI models\"")
+                        && modelSeeder.contains("\"Delete Cached\""),
+                "PhotosModelSeeder missing unified OLED/Light Theme, legacy cleanup, auto-download toggle, or delete cached models action");
 
         String flagMgr = Files.readString(
                 repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhenotypeFlagManager.java"),
