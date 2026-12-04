@@ -61,6 +61,8 @@ import android.widget.Switch;
 import android.widget.TextView;
 import app.morphe.extension.shared.Utils;
 import android.widget.Toast;
+
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
 import android.util.TypedValue;
 
 import org.json.JSONObject;
@@ -271,6 +273,14 @@ public final class PhenotypeFlagManager {
         public static final int TYPE_SHARE = 35;
         public static final int TYPE_CHEVRON_RIGHT = 36;
         public static final int TYPE_ARROW_BACK = 37;
+        public static final int TYPE_FILTER = 38;
+        public static final int TYPE_CLOUD = 39;
+        public static final int TYPE_STORAGE = 40;
+        public static final int TYPE_QUEUE = 41;
+        public static final int TYPE_CHEVRON_LEFT = 42;
+        public static final int TYPE_CHEVRON_FIRST = 43;
+        public static final int TYPE_CHEVRON_LAST = 44;
+        public static final int TYPE_PLAY = 45;
 
         private final int type;
         private final Paint strokePaint;
@@ -692,6 +702,79 @@ public final class PhenotypeFlagManager {
                     canvas.drawPath(arr, strokePaint);
                     break;
                 }
+                case TYPE_FILTER: {
+                    canvas.drawLine(w * 0.16f, h * 0.28f, w * 0.84f, h * 0.28f, strokePaint);
+                    canvas.drawLine(w * 0.28f, h * 0.50f, w * 0.72f, h * 0.50f, strokePaint);
+                    canvas.drawLine(w * 0.40f, h * 0.72f, w * 0.60f, h * 0.72f, strokePaint);
+                    break;
+                }
+                case TYPE_CLOUD: {
+                    Path cloud = new Path();
+                    cloud.moveTo(w * 0.28f, h * 0.72f);
+                    cloud.lineTo(w * 0.74f, h * 0.72f);
+                    cloud.cubicTo(w * 0.86f, h * 0.72f, w * 0.88f, h * 0.52f, w * 0.75f, h * 0.48f);
+                    cloud.cubicTo(w * 0.74f, h * 0.30f, w * 0.52f, h * 0.24f, w * 0.40f, h * 0.36f);
+                    cloud.cubicTo(w * 0.22f, h * 0.36f, w * 0.14f, h * 0.72f, w * 0.28f, h * 0.72f);
+                    cloud.close();
+                    canvas.drawPath(cloud, strokePaint);
+                    break;
+                }
+                case TYPE_STORAGE: {
+                    RectF box1 = new RectF(w * 0.18f, h * 0.22f, w * 0.82f, h * 0.46f);
+                    RectF box2 = new RectF(w * 0.18f, h * 0.54f, w * 0.82f, h * 0.78f);
+                    canvas.drawRoundRect(box1, w * 0.08f, h * 0.08f, strokePaint);
+                    canvas.drawRoundRect(box2, w * 0.08f, h * 0.08f, strokePaint);
+                    canvas.drawCircle(w * 0.31f, h * 0.34f, Math.min(w, h) * 0.045f, fillPaint);
+                    canvas.drawCircle(w * 0.31f, h * 0.66f, Math.min(w, h) * 0.045f, fillPaint);
+                    break;
+                }
+                case TYPE_QUEUE: {
+                    canvas.drawLine(w * 0.18f, h * 0.30f, w * 0.82f, h * 0.30f, strokePaint);
+                    canvas.drawLine(w * 0.18f, h * 0.50f, w * 0.60f, h * 0.50f, strokePaint);
+                    canvas.drawLine(w * 0.18f, h * 0.70f, w * 0.60f, h * 0.70f, strokePaint);
+                    Path play = new Path();
+                    play.moveTo(w * 0.68f, h * 0.48f);
+                    play.lineTo(w * 0.86f, h * 0.60f);
+                    play.lineTo(w * 0.68f, h * 0.72f);
+                    play.close();
+                    canvas.drawPath(play, fillPaint);
+                    break;
+                }
+                case TYPE_CHEVRON_LEFT: {
+                    Path p = new Path();
+                    p.moveTo(w * 0.62f, h * 0.26f);
+                    p.lineTo(w * 0.38f, h * 0.50f);
+                    p.lineTo(w * 0.62f, h * 0.74f);
+                    canvas.drawPath(p, strokePaint);
+                    break;
+                }
+                case TYPE_CHEVRON_FIRST: {
+                    canvas.drawLine(w * 0.28f, h * 0.26f, w * 0.28f, h * 0.74f, strokePaint);
+                    Path p = new Path();
+                    p.moveTo(w * 0.72f, h * 0.26f);
+                    p.lineTo(w * 0.46f, h * 0.50f);
+                    p.lineTo(w * 0.72f, h * 0.74f);
+                    canvas.drawPath(p, strokePaint);
+                    break;
+                }
+                case TYPE_CHEVRON_LAST: {
+                    Path p = new Path();
+                    p.moveTo(w * 0.28f, h * 0.26f);
+                    p.lineTo(w * 0.54f, h * 0.50f);
+                    p.lineTo(w * 0.28f, h * 0.74f);
+                    canvas.drawPath(p, strokePaint);
+                    canvas.drawLine(w * 0.72f, h * 0.26f, w * 0.72f, h * 0.74f, strokePaint);
+                    break;
+                }
+                case TYPE_PLAY: {
+                    Path play = new Path();
+                    play.moveTo(w * 0.30f, h * 0.22f);
+                    play.lineTo(w * 0.78f, h * 0.50f);
+                    play.lineTo(w * 0.30f, h * 0.78f);
+                    play.close();
+                    canvas.drawPath(play, fillPaint);
+                    break;
+                }
             }
             canvas.restore();
         }
@@ -801,52 +884,52 @@ public final class PhenotypeFlagManager {
             if (isDark) {
                 return new Theme(
                         true,
-                        0xFF121414, // bg
-                        0xFF1A1C1C, // surface
-                        0xFF222625, // surfaceContainer (M3 surface container high)
-                        0xFF252928, // headerCardBg
-                        0xFF1E2120, // card
-                        0xFF152A26, // cardActive (subtle dark teal tint)
-                        0xFF333836, // cardBorder
-                        0xFF4CDAC6, // cardBorderActive
-                        0xFF4CDAC6, // primary (M3 teal)
-                        0xFF1D3E38, // primaryContainer (M3 subtle teal container)
-                        0xFF003731, // onPrimary
-                        0xFF70F7E3, // onPrimaryContainer
-                        0xFFE1E3E1, // textPrimary (clean off-white)
-                        0xFF8A938F, // textSecondary (clean neutral)
-                        0xFF6C7572, // textTertiary
-                        0xFF3A423F, // outline
-                        0xFF292C2B, // searchInputBg
-                        0xFF8A938F, // disableAllText (M3 onSurfaceVariant)
-                        0xFF2A2E2D, // disableAllBg (M3 surfaceContainerHigh)
-                        0xFF70F7E3, // enableAllText (M3 onPrimaryContainer)
-                        0xFF1D3E38  // enableAllBg (M3 primaryContainer)
+                        0xFF07090A, // bg (OLED canvas)
+                        0xFF0C0F10, // surface (OLED primary surface)
+                        0xFF161B1D, // surfaceContainer (distinct card surface)
+                        0xFF1A2123, // headerCardBg (elevated hero card)
+                        0xFF111517, // card (nested icon wells / sub-panels)
+                        0xFF174E47, // cardActive (vivid unmistakable teal container)
+                        0xFF273033, // cardBorder (crisp dark hairline)
+                        0xFF5AE3CF, // cardBorderActive
+                        0xFF5AE3CF, // primary (high-contrast teal)
+                        0xFF19524B, // primaryContainer
+                        0xFF00241F, // onPrimary (>10:1 on primary)
+                        0xFFB8FFF3, // onPrimaryContainer (>11:1)
+                        0xFFF2F5F4, // textPrimary (>15:1)
+                        0xFFA7B3B0, // textSecondary (~7.4:1 contrast)
+                        0xFF83908D, // textTertiary (~4.8:1 contrast)
+                        0xFF2B3538, // outline
+                        0xFF14191B, // searchInputBg
+                        0xFFA7B3B0, // disableAllText
+                        0xFF1C2325, // disableAllBg
+                        0xFFB8FFF3, // enableAllText
+                        0xFF19524B  // enableAllBg
                 );
             } else {
                 return new Theme(
                         false,
-                        0xFFF5F7F6, // bg
-                        0xFFFFFFFF, // surface
-                        0xFFEEF2F1, // surfaceContainer
-                        0xFFF0F4F3, // headerCardBg
-                        0xFFFFFFFF, // card
-                        0xFFE6F4F1, // cardActive
-                        0xFFD8E3E0, // cardBorder
+                        0xFFF2F5F4, // bg
+                        0xFFF8FAFA, // surface
+                        0xFFFFFFFF, // surfaceContainer
+                        0xFFEDF4F2, // headerCardBg
+                        0xFFEEF3F2, // card
+                        0xFFC7EFE7, // cardActive
+                        0xFFCFE0DC, // cardBorder
                         0xFF006A60, // cardBorderActive
                         0xFF006A60, // primary
-                        0xFFCCE8E3, // primaryContainer
+                        0xFFB8EBE1, // primaryContainer
                         0xFFFFFFFF, // onPrimary
-                        0xFF005048, // onPrimaryContainer
-                        0xFF191C1D, // textPrimary
-                        0xFF53605D, // textSecondary
-                        0xFF707976, // textTertiary
-                        0xFFD8E3E0, // outline
-                        0xFFE6EAE8, // searchInputBg
-                        0xFF53605D, // disableAllText
-                        0xFFECEFEF, // disableAllBg
-                        0xFF005048, // enableAllText
-                        0xFFCCE8E3  // enableAllBg
+                        0xFF00332D, // onPrimaryContainer
+                        0xFF141918, // textPrimary
+                        0xFF43514E, // textSecondary (>7.5:1 contrast)
+                        0xFF5D6B68, // textTertiary (~5.1:1 contrast)
+                        0xFFD2DFDC, // outline
+                        0xFFEAF0EE, // searchInputBg
+                        0xFF43514E, // disableAllText
+                        0xFFE6ECEA, // disableAllBg
+                        0xFF00332D, // enableAllText
+                        0xFFB8EBE1  // enableAllBg
                 );
             }
         }
@@ -1114,6 +1197,35 @@ public final class PhenotypeFlagManager {
                 }
             } catch (Throwable ignored) {}
 
+            Theme theme = Theme.get(activity);
+            try {
+                Window w = activity.getWindow();
+                if (w != null) {
+                    w.setBackgroundDrawable(new ColorDrawable(theme.surface));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                        w.setStatusBarColor(theme.surface);
+                        w.setNavigationBarColor(theme.surface);
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        View decor = w.getDecorView();
+                        int flags = decor.getSystemUiVisibility();
+                        if (!theme.isDark) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        } else {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        }
+                        decor.setSystemUiVisibility(flags);
+                    }
+                }
+            } catch (Throwable ignored) {}
+
             try {
                 FrameLayout content = activity.findViewById(android.R.id.content);
                 if (content != null) {
@@ -1188,6 +1300,35 @@ public final class PhenotypeFlagManager {
 
         // Clean up any legacy floating views and attach easter egg
         activity.runOnUiThread(() -> {
+            Theme theme = Theme.get(activity);
+            try {
+                Window w = activity.getWindow();
+                if (w != null) {
+                    w.setBackgroundDrawable(new ColorDrawable(theme.surface));
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                        w.setStatusBarColor(theme.surface);
+                        w.setNavigationBarColor(theme.surface);
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        View decor = w.getDecorView();
+                        int flags = decor.getSystemUiVisibility();
+                        if (!theme.isDark) {
+                            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        } else {
+                            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                            }
+                        }
+                        decor.setSystemUiVisibility(flags);
+                    }
+                }
+            } catch (Throwable ignored) {}
+
             try {
                 FrameLayout content = activity.findViewById(android.R.id.content);
                 if (content != null) {
@@ -2195,44 +2336,16 @@ public final class PhenotypeFlagManager {
 
         Window window = dialog.getWindow();
         if (window != null && !isLarge) {
-            window.setBackgroundDrawable(new ColorDrawable(theme.surface));
+            MorpheUiPrimitives.applyWindowChrome(window, theme);
             window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                window.setStatusBarColor(theme.surface);
-                window.setNavigationBarColor(theme.surface);
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                View decor = window.getDecorView();
-                int flags = decor.getSystemUiVisibility();
-                if (!theme.isDark) {
-                    flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                    }
-                } else {
-                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                    }
-                }
-                decor.setSystemUiVisibility(flags);
-            }
         }
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         if (isLarge) {
-            root.setBackground(createRoundedDrawable(theme.surface, 28 * density));
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                root.setOutlineProvider(new ViewOutlineProvider() {
-                    @Override
-                    public void getOutline(View view, Outline outline) {
-                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), 28 * density);
-                    }
-                });
-                root.setClipToOutline(true);
-            }
+            root.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                    theme.surface, theme.cardBorder, (int) Math.max(1, density), 28 * density));
+            MorpheUiPrimitives.clipToRoundedRect(root, 28 * density);
         } else {
             root.setBackgroundColor(theme.surface);
         }
@@ -2245,30 +2358,16 @@ public final class PhenotypeFlagManager {
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         int tbPad = (int) (16 * density);
         int initialTopPadding = isLarge ? (int) (12 * density) : (statusBarHeight + (int) (8 * density));
-        topBar.setPadding(tbPad, initialTopPadding, (int) (10 * density), (int) (8 * density));
+        topBar.setPadding(tbPad, initialTopPadding, tbPad, (int) (8 * density));
 
         if (!isLarge) {
-            FrameLayout btnBack = new FrameLayout(activity);
-            int btnBackSize = (int) (40 * density);
-            LinearLayout.LayoutParams btnBackLp = new LinearLayout.LayoutParams(btnBackSize, btnBackSize);
-            btnBackLp.setMargins(0, 0, (int) (8 * density), 0);
-            btnBack.setLayoutParams(btnBackLp);
-            btnBack.setClickable(true);
-            btnBack.setFocusable(true);
-            btnBack.setBackground(createActionPillDrawable(theme.surfaceContainer, 20 * density));
-            btnBack.setTag("no_avatar");
-
-            ImageView ivBack = new ImageView(activity);
             Drawable backDrawable = getStockDrawable(activity, "quantum_gm_ic_arrow_back_vd_theme_24", theme.textPrimary);
             if (backDrawable == null) {
                 backDrawable = new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_ARROW_BACK, theme.textPrimary);
             }
-            ivBack.setImageDrawable(backDrawable);
-            int icBackSize = (int) (22 * density);
-            FrameLayout.LayoutParams ivBackLp = new FrameLayout.LayoutParams(icBackSize, icBackSize, Gravity.CENTER);
-            ivBack.setLayoutParams(ivBackLp);
-            btnBack.addView(ivBack);
-            btnBack.setOnClickListener(v -> dialog.dismiss());
+            View btnBack = MorpheUiPrimitives.createHeaderIconButton(
+                    activity, backDrawable, density, theme, "Navigate back", dialog::dismiss);
+            ((LinearLayout.LayoutParams) btnBack.getLayoutParams()).setMargins((int) (-8 * density), 0, (int) (4 * density), 0);
             topBar.addView(btnBack);
         } else {
             FrameLayout iconContainer = new FrameLayout(activity);
@@ -4071,7 +4170,11 @@ public final class PhenotypeFlagManager {
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(createRoundedDrawable(theme.surface, 28 * density));
+        GradientDrawable dialogBg = new GradientDrawable();
+        dialogBg.setCornerRadius(28 * density);
+        dialogBg.setColor(theme.surface);
+        dialogBg.setStroke((int) Math.max(1, density), theme.cardBorder);
+        root.setBackground(dialogBg);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             root.setOutlineProvider(new ViewOutlineProvider() {
                 @Override
@@ -4095,18 +4198,11 @@ public final class PhenotypeFlagManager {
         tvT.setTypeface(null, Typeface.BOLD);
         header.addView(tvT, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        FrameLayout btnClose = new FrameLayout(activity);
-        int cSize = (int) (36 * density);
-        btnClose.setLayoutParams(new LinearLayout.LayoutParams(cSize, cSize));
-        ImageView ivClose = new ImageView(activity);
-        ivClose.setImageDrawable(new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_CLOSE, theme.textSecondary));
-        int icSize = (int) (18 * density);
-        FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(icSize, icSize, Gravity.CENTER);
-        ivClose.setLayoutParams(icLp);
-        btnClose.addView(ivClose);
-        btnClose.setClickable(true);
-        btnClose.setFocusable(true);
-        btnClose.setOnClickListener(v -> d.dismiss());
+        View btnClose = MorpheUiPrimitives.createHeaderIconButton(
+                activity,
+                new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_CLOSE, theme.textSecondary),
+                density, theme, "Close", d::dismiss);
+        ((LinearLayout.LayoutParams) btnClose.getLayoutParams()).setMargins(0, 0, (int) (-8 * density), 0);
         header.addView(btnClose);
         root.addView(header);
 

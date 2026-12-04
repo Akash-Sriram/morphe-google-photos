@@ -19,6 +19,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.os.StatFs;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import app.morphe.extension.shared.diagnostics.SafeLog;
@@ -6029,6 +6030,51 @@ public class StorageScanner {
             if (db != null) try { db.close(); } catch (Throwable ignored) {}
         }
         return new LocalCleanScanResult(safe, blocked, safeBytes, blockedBytes, cloudTrashCount, "");
+    }
+
+    /** Returns available user storage bytes across external/internal storage partitions. */
+    public static long getAvailableDeviceBytes() {
+        try {
+            StatFs ext = new StatFs(Environment.getExternalStorageDirectory().getPath());
+            long avail = ext.getAvailableBytes();
+            if (avail > 0L) return avail;
+        } catch (Throwable ignored) {}
+        try {
+            StatFs data = new StatFs(Environment.getDataDirectory().getPath());
+            long avail = data.getAvailableBytes();
+            if (avail > 0L) return avail;
+        } catch (Throwable ignored) {}
+        return 0L;
+    }
+
+    /** Returns [fileCount, totalBytes] for exported media in Pictures/GooglePhotos_Export. */
+    public static long[] getExportFolderSummary(Context context) {
+        if (context == null) return new long[]{0L, 0L};
+        List<LocalExportFile> msFiles = queryExportFolderMediaStore(context);
+        if (!msFiles.isEmpty()) {
+            long bytes = 0L;
+            for (LocalExportFile f : msFiles) {
+                bytes += Math.max(0L, f.sizeBytes);
+            }
+            return new long[]{msFiles.size(), bytes};
+        }
+        long count = 0L;
+        long bytes = 0L;
+        try {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                    "GooglePhotos_Export");
+            File[] files = dir.exists() ? dir.listFiles() : null;
+            if (files != null) {
+                for (File f : files) {
+                    if (f != null && f.isFile() && !f.getName().endsWith(".part")
+                            && !f.getName().startsWith("export_failures_")) {
+                        count++;
+                        bytes += f.length();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return new long[]{count, bytes};
     }
 
     private static List<LocalExportFile> queryExportFolderMediaStore(Context context) {

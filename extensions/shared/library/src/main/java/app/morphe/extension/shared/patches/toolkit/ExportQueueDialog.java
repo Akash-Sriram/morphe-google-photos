@@ -2,10 +2,12 @@ package app.morphe.extension.shared.patches.toolkit;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
@@ -13,7 +15,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -21,15 +25,19 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
-
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import app.morphe.extension.shared.patches.PhenotypeFlagManager;
+import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
+import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
+import app.morphe.extension.shared.settings.MorpheSettingsScreen;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+
 /**
- * Lightweight on-demand Queue & Status Viewer for active or paused exports.
- * Uses a recycled {@link ListView} adapter so 10,000+ queued items scroll without lag.
+ * Full-screen (phone) / adaptive (tablet) OLED/Light Material 3 Queue & Status Viewer
+ * matching Morphe Settings and Google Photos Toolkit window sizing, hub bar, and selection clarity.
  */
 public final class ExportQueueDialog {
 
@@ -47,40 +55,132 @@ public final class ExportQueueDialog {
         final MediaExportEngine engine = MediaExportEngine.getInstance(activity);
         final ExportSessionLedger ledger = engine.getLedger();
         final Handler handler = new Handler(Looper.getMainLooper());
+        final boolean isLarge = PhenotypeFlagManager.isLargeScreen(activity);
 
-        Dialog dialog = new Dialog(activity);
+        Dialog dialog = isLarge
+                ? new Dialog(activity)
+                : new Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        Window win = dialog.getWindow();
+        if (win != null && !isLarge) {
+            MorpheUiPrimitives.applyWindowChrome(win, theme);
+            win.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        }
+
+        int sidePad = (int) (16 * density);
+        int topBasePad = (int) (8 * density);
+        int bottomBasePad = (int) (16 * density);
+        int fallbackStatusPx = MorpheUiPrimitives.resolveFallbackStatusBarHeight(activity, density);
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding((int) (16 * density), (int) (14 * density), (int) (16 * density), (int) (14 * density));
-        GradientDrawable rootBg = new GradientDrawable();
-        rootBg.setColor(theme.surface);
-        rootBg.setCornerRadius(20 * density);
-        root.setBackground(rootBg);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (isLarge) {
+            root.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                    theme.surface, theme.cardBorder, (int) Math.max(1, density), 28 * density));
+            MorpheUiPrimitives.clipToRoundedRect(root, 28 * density);
+        } else {
+            root.setBackgroundColor(theme.surface);
+        }
 
-        // Header
+        // Top Bar (matching MorpheSettingsScreen & NativeToolkitDialog)
+        LinearLayout topBar = new LinearLayout(activity);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(sidePad, isLarge ? (int) (12 * density) : (fallbackStatusPx + topBasePad), sidePad, (int) (6 * density));
+
+        if (!isLarge) {
+            Drawable backDrawable = PhenotypeFlagManager.getStockDrawable(activity, "quantum_gm_ic_arrow_back_vd_theme_24", theme.textPrimary);
+            if (backDrawable == null) {
+                backDrawable = new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_ARROW_BACK, theme.textPrimary);
+            }
+            View btnBack = MorpheUiPrimitives.createHeaderIconButton(
+                    activity, backDrawable, density, theme, "Navigate back", dialog::dismiss);
+            ((LinearLayout.LayoutParams) btnBack.getLayoutParams()).setMargins((int) (-8 * density), 0, (int) (4 * density), 0);
+            topBar.addView(btnBack);
+        }
+
+        LinearLayout titleCol = new LinearLayout(activity);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView tvTitle = new TextView(activity);
         tvTitle.setText("Export Queue");
-        tvTitle.setTextSize(17f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tvTitle.setTextColor(theme.textPrimary);
-        root.addView(tvTitle);
+        titleCol.addView(tvTitle);
+
+        TextView tvStateSubtitle = new TextView(activity);
+        tvStateSubtitle.setText("Waiting for queue snapshot...");
+        tvStateSubtitle.setTextSize(12f);
+        tvStateSubtitle.setTextColor(theme.textSecondary);
+        titleCol.addView(tvStateSubtitle);
+        topBar.addView(titleCol);
+
+        if (isLarge) {
+            View btnClose = MorpheUiPrimitives.createHeaderIconButton(
+                    activity,
+                    new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_CLOSE, theme.textSecondary),
+                    density, theme, "Close queue", dialog::dismiss);
+            topBar.addView(btnClose);
+        }
+        root.addView(topBar);
+
+        // Hub Switcher (Settings | Toolkit | Queue)
+        final FrameLayout hubSlot = new FrameLayout(activity);
+        LinearLayout.LayoutParams hubLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hubLp.setMargins(sidePad, (int) (2 * density), sidePad, (int) (10 * density));
+        hubSlot.setLayoutParams(hubLp);
+        root.addView(hubSlot);
+
+        View topDivider = new View(activity);
+        topDivider.setBackgroundColor(theme.outline);
+        topDivider.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) Math.max(1, density)));
+        root.addView(topDivider);
+
+        // Body container (receives side + bottom inset padding)
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(sidePad, (int) (12 * density), sidePad, bottomBasePad);
+        body.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        // Summary Card
+        LinearLayout summaryCard = new LinearLayout(activity);
+        summaryCard.setOrientation(LinearLayout.VERTICAL);
+        int scPad = (int) (14 * density);
+        summaryCard.setPadding(scPad, scPad, scPad, scPad);
+        summaryCard.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                theme.headerCardBg, theme.cardBorder, (int) Math.max(1, density), 16 * density));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scLp.bottomMargin = (int) (10 * density);
+        summaryCard.setLayoutParams(scLp);
 
         TextView tvSummary = new TextView(activity);
-        tvSummary.setTextSize(12f);
-        tvSummary.setTextColor(theme.textSecondary);
-        tvSummary.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
-        root.addView(tvSummary);
+        tvSummary.setTextSize(13f);
+        tvSummary.setTextColor(theme.textPrimary);
+        tvSummary.setLineSpacing(2 * density, 1.2f);
+        summaryCard.addView(tvSummary);
 
         ProgressBar overallBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
         overallBar.setMax(1000);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (6 * density));
-        barLp.bottomMargin = (int) (10 * density);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            overallBar.setProgressTintList(ColorStateList.valueOf(theme.primary));
+            overallBar.setProgressBackgroundTintList(ColorStateList.valueOf(theme.card));
+        }
+        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) (7 * density));
+        barLp.topMargin = (int) (10 * density);
         overallBar.setLayoutParams(barLp);
-        root.addView(overallBar);
+        summaryCard.addView(overallBar);
+        body.addView(summaryCard);
 
-        // Filter pills: All | Active | Pending | Done | Failed
+        // Filter Chips: All | Active | Pending | Done | Failed
         final ExportSessionLedger.ItemStatus[] selectedFilter = new ExportSessionLedger.ItemStatus[]{null};
         final List<TextView> filterPills = new ArrayList<>();
         final String[] filterLabels = {"All", "Active", "Pending", "Done", "Failed"};
@@ -94,13 +194,15 @@ public final class ExportQueueDialog {
 
         HorizontalScrollView hFilterScroll = new HorizontalScrollView(activity);
         hFilterScroll.setHorizontalScrollBarEnabled(false);
+        hFilterScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout filterRow = new LinearLayout(activity);
         filterRow.setOrientation(LinearLayout.HORIZONTAL);
         hFilterScroll.addView(filterRow);
-        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hLp.bottomMargin = (int) (8 * density);
+        LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hLp.bottomMargin = (int) (10 * density);
         hFilterScroll.setLayoutParams(hLp);
-        root.addView(hFilterScroll);
+        body.addView(hFilterScroll);
 
         // Recycled ListView
         final List<ExportSessionLedger.EntrySnapshot> displayed = new ArrayList<>();
@@ -115,15 +217,16 @@ public final class ExportQueueDialog {
                 if (convertView == null) {
                     LinearLayout row = new LinearLayout(activity);
                     row.setOrientation(LinearLayout.VERTICAL);
-                    row.setPadding((int) (10 * density), (int) (8 * density), (int) (10 * density), (int) (8 * density));
+                    row.setMinimumHeight((int) (56 * density));
+                    row.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
 
                     LinearLayout top = new LinearLayout(activity);
                     top.setOrientation(LinearLayout.HORIZONTAL);
                     top.setGravity(Gravity.CENTER_VERTICAL);
 
                     TextView tvName = new TextView(activity);
-                    tvName.setTextSize(12.5f);
-                    tvName.setTypeface(null, Typeface.BOLD);
+                    tvName.setTextSize(13.5f);
+                    tvName.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
                     tvName.setTextColor(theme.textPrimary);
                     tvName.setSingleLine(true);
                     tvName.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -131,14 +234,14 @@ public final class ExportQueueDialog {
                     top.addView(tvName);
 
                     TextView tvSize = new TextView(activity);
-                    tvSize.setTextSize(11f);
+                    tvSize.setTextSize(12f);
                     tvSize.setTextColor(theme.textSecondary);
                     tvSize.setPadding((int) (8 * density), 0, 0, 0);
                     top.addView(tvSize);
 
                     TextView tvDetail = new TextView(activity);
-                    tvDetail.setTextSize(11f);
-                    tvDetail.setPadding(0, (int) (2 * density), 0, 0);
+                    tvDetail.setTextSize(12f);
+                    tvDetail.setPadding(0, (int) (3 * density), 0, 0);
 
                     row.addView(top);
                     row.addView(tvDetail);
@@ -162,18 +265,16 @@ public final class ExportQueueDialog {
                             + (item.totalBytes > 0L ? " (" + pct + "%)" : "");
                     statusColor = theme.primary;
                 } else if (item.status == ExportSessionLedger.ItemStatus.PUBLISHED) {
-                    statusLine = "Saved";
-                    statusColor = theme.isDark ? 0xFF81C784 : 0xFF2E7D32;
+                    statusLine = "Saved to device";
+                    statusColor = MorpheUiPrimitives.successFg(theme);
                 } else if (item.status == ExportSessionLedger.ItemStatus.FAILED) {
                     statusLine = "Failed" + (item.error.isEmpty() ? "" : ": " + item.error);
-                    statusColor = theme.isDark ? 0xFFFFB4AB : 0xFFBA1A1A;
+                    statusColor = MorpheUiPrimitives.dangerFg(theme);
+                } else if (item.bytesDownloaded > 0L) {
+                    statusLine = "Paused (" + MediaExportEngine.formatBytes(item.bytesDownloaded) + " saved)"
+                            + (item.error.isEmpty() ? "" : " • " + item.error);
                 } else {
-                    if (item.bytesDownloaded > 0L) {
-                        statusLine = "Paused (" + MediaExportEngine.formatBytes(item.bytesDownloaded) + " saved)"
-                                + (item.error.isEmpty() ? "" : " • " + item.error);
-                    } else {
-                        statusLine = item.error.isEmpty() ? "Queued" : item.error;
-                    }
+                    statusLine = item.error.isEmpty() ? "Queued" : item.error;
                 }
                 holder.tvDetail.setText(statusLine);
                 holder.tvDetail.setTextColor(statusColor);
@@ -184,42 +285,66 @@ public final class ExportQueueDialog {
         ListView listView = new ListView(activity);
         listView.setAdapter(adapter);
         listView.setDivider(new ColorDrawable(theme.outline));
-        listView.setDividerHeight(1);
-        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        listView.setDividerHeight((int) Math.max(1, 0.75f * density));
+        listView.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                theme.surfaceContainer, theme.cardBorder, (int) Math.max(1, density), 16 * density));
+        MorpheUiPrimitives.clipToRoundedRect(listView, 16 * density);
+        LinearLayout.LayoutParams lvLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         lvLp.bottomMargin = (int) (10 * density);
         listView.setLayoutParams(lvLp);
-        root.addView(listView);
+        body.addView(listView);
 
-        // Footer Controls
+        // Footer Controls (46dp height, balanced weights)
         LinearLayout footer = new LinearLayout(activity);
         footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView btnRetryFailed = makePillButton(activity, "Retry Failed", theme.primary, theme.surfaceContainer, density);
+        TextView btnRetryFailed = makeFooterButton(activity, "Retry Failed", theme.onPrimaryContainer, theme.primaryContainer, density);
         btnRetryFailed.setVisibility(View.GONE);
         footer.addView(btnRetryFailed);
 
-        TextView btnPauseResume = makePillButton(activity, "Pause", theme.onPrimaryContainer, theme.primaryContainer, density);
+        TextView btnPauseResume = makeFooterButton(activity, "Pause", theme.onPrimary, theme.primary, density);
         footer.addView(btnPauseResume);
 
-        TextView btnCancel = makePillButton(activity, "Cancel Export", theme.isDark ? 0xFFFFB4AB : 0xFFBA1A1A, theme.surfaceContainer, density);
+        TextView btnCancel = makeFooterButton(activity, "Cancel Export",
+                MorpheUiPrimitives.dangerFg(theme), MorpheUiPrimitives.dangerBg(theme), density);
         footer.addView(btnCancel);
 
-        TextView btnClose = makePillButton(activity, "Close", theme.textPrimary, theme.surfaceContainer, density);
-        footer.addView(btnClose);
-        root.addView(footer);
+        body.addView(footer);
+        root.addView(body);
+
+        Runnable openSettings = () -> {
+            dialog.dismiss();
+            MorpheSettingsScreen.show(activity);
+        };
+        Runnable openToolkit = () -> {
+            dialog.dismiss();
+            NativeToolkitDialog.show(activity);
+        };
 
         Runnable refreshView = () -> {
             if (!dialog.isShowing()) return;
             ExportSessionLedger.SessionSnapshot snap = engine.getSnapshot();
+            int remaining = snap.pendingCount + snap.activeCount;
+            boolean isPaused = snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0;
+            boolean isRunning = snap.state == ExportSessionLedger.SessionState.RUNNING && remaining > 0;
+
+            hubSlot.removeAllViews();
+            hubSlot.addView(MorpheUiPrimitives.buildHubSwitcher(
+                    activity, density, theme, MorpheUiPrimitives.HUB_QUEUE,
+                    (isRunning || isPaused) ? remaining : 0, isPaused,
+                    openSettings, openToolkit, null));
+
             String speedStr = snap.speedMBs >= 0.1 ? String.format(Locale.US, " • %.1f MB/s", snap.speedMBs) : "";
             String etaStr = MediaExportEngine.formatEta(snap.etaSeconds);
             String stateStr = snap.state == ExportSessionLedger.SessionState.RUNNING
                     ? "Downloading"
                     : (snap.state == ExportSessionLedger.SessionState.PAUSED ? "Paused"
-                    : (snap.state == ExportSessionLedger.SessionState.COMPLETED ? "Completed" : "Cancelled"));
+                    : (snap.state == ExportSessionLedger.SessionState.COMPLETED ? "Completed"
+                    : (snap.totalCount == 0 ? "Idle" : "Cancelled")));
 
-            tvTitle.setText("Export Queue (" + stateStr + ")");
+            tvStateSubtitle.setText(stateStr + " • " + snap.totalCount + " total items");
             tvSummary.setText(String.format(Locale.US,
                     "%d active • %d pending • %d done • %d failed\n%s / %s%s%s",
                     snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount,
@@ -228,31 +353,32 @@ public final class ExportQueueDialog {
                     speedStr,
                     etaStr.isEmpty() ? "" : " • " + etaStr));
 
-            overallBar.setProgress((int) Math.min(1000L, (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
+            overallBar.setProgress((int) Math.min(1000L,
+                    (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
 
             int[] counts = {snap.totalCount, snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount};
             for (int i = 0; i < filterPills.size(); i++) {
                 boolean active = filterTargets[i] == selectedFilter[0];
                 TextView pill = filterPills.get(i);
                 pill.setText(filterLabels[i] + " (" + counts[i] + ")");
-                pill.setTextColor(active ? theme.onPrimaryContainer : theme.textSecondary);
-                GradientDrawable pBg = new GradientDrawable();
-                pBg.setCornerRadius(12 * density);
-                pBg.setColor(active ? theme.primaryContainer : theme.surfaceContainer);
-                pill.setBackground(pBg);
+                int fg = active ? theme.onPrimary : theme.textPrimary;
+                int fill = active ? theme.primary : theme.surfaceContainer;
+                int stroke = active ? theme.primary : theme.cardBorder;
+                pill.setTextColor(fg);
+                pill.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                        fill, 0x225AE3CF, stroke, (int) Math.max(1, density), 12 * density));
             }
 
             displayed.clear();
             displayed.addAll(ledger.getSnapshots(selectedFilter[0]));
             adapter.notifyDataSetChanged();
 
-            boolean hasRemaining = (snap.pendingCount + snap.activeCount) > 0;
             if (snap.state == ExportSessionLedger.SessionState.RUNNING) {
                 btnPauseResume.setVisibility(View.VISIBLE);
                 btnPauseResume.setText("Pause");
                 btnCancel.setVisibility(View.VISIBLE);
                 btnRetryFailed.setVisibility(View.GONE);
-            } else if (snap.state == ExportSessionLedger.SessionState.PAUSED && hasRemaining) {
+            } else if (snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0) {
                 btnPauseResume.setVisibility(View.VISIBLE);
                 btnPauseResume.setText("Resume");
                 btnCancel.setVisibility(View.VISIBLE);
@@ -262,11 +388,28 @@ public final class ExportQueueDialog {
                 btnCancel.setVisibility(View.GONE);
                 btnRetryFailed.setVisibility(snap.failedCount > 0 ? View.VISIBLE : View.GONE);
             }
+            footer.setVisibility(
+                    btnPauseResume.getVisibility() == View.VISIBLE
+                            || btnCancel.getVisibility() == View.VISIBLE
+                            || btnRetryFailed.getVisibility() == View.VISIBLE
+                            ? View.VISIBLE : View.GONE);
         };
 
         for (int i = 0; i < filterLabels.length; i++) {
             final ExportSessionLedger.ItemStatus target = filterTargets[i];
-            TextView pill = makePillButton(activity, filterLabels[i], theme.textSecondary, theme.surfaceContainer, density);
+            TextView pill = new TextView(activity);
+            pill.setText(filterLabels[i]);
+            pill.setTextSize(12.5f);
+            pill.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            pill.setGravity(Gravity.CENTER);
+            pill.setMinimumHeight((int) (40 * density));
+            pill.setPadding((int) (14 * density), (int) (8 * density), (int) (14 * density), (int) (8 * density));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = (int) (8 * density);
+            pill.setLayoutParams(lp);
+            pill.setClickable(true);
+            pill.setFocusable(true);
             pill.setOnClickListener(v -> {
                 selectedFilter[0] = target;
                 refreshView.run();
@@ -298,8 +441,6 @@ public final class ExportQueueDialog {
             refreshView.run();
         });
 
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-
         final Runnable ticker = new Runnable() {
             @Override
             public void run() {
@@ -309,34 +450,37 @@ public final class ExportQueueDialog {
             }
         };
 
+        if (!isLarge) {
+            MorpheUiPrimitives.applyEdgeToEdgeInsets(
+                    root, topBar, body, sidePad, topBasePad, bottomBasePad, fallbackStatusPx);
+        }
+
         dialog.setOnDismissListener(d -> handler.removeCallbacksAndMessages(null));
         dialog.setContentView(root);
         dialog.show();
 
-        Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            int sw = activity.getResources().getDisplayMetrics().widthPixels;
-            int sh = activity.getResources().getDisplayMetrics().heightPixels;
-            w.setLayout(Math.min((int) (sw * 0.94f), (int) (520 * density)),
-                    Math.min((int) (sh * 0.80f), (int) (640 * density)));
+        if (isLarge) {
+            PhenotypeFlagManager.applyAdaptiveDialogBounds(dialog, activity);
+        } else if (win != null) {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            win.setGravity(Gravity.CENTER);
         }
         handler.post(ticker);
     }
 
-    private static TextView makePillButton(Activity activity, String text, int fg, int bg, float density) {
+    private static TextView makeFooterButton(Activity activity, String text, int fg, int bg, float density) {
         TextView tv = new TextView(activity);
         tv.setText(text);
-        tv.setTextSize(11.5f);
-        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTextSize(13.5f);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         tv.setTextColor(fg);
-        tv.setPadding((int) (10 * density), (int) (6 * density), (int) (10 * density), (int) (6 * density));
-        GradientDrawable gd = new GradientDrawable();
-        gd.setCornerRadius(12 * density);
-        gd.setColor(bg);
-        tv.setBackground(gd);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = (int) (6 * density);
+        tv.setGravity(Gravity.CENTER);
+        tv.setMinimumHeight((int) (46 * density));
+        tv.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
+        tv.setBackground(MorpheUiPrimitives.ripplePillDrawable(bg, 0x22FFFFFF, Color.TRANSPARENT, 0, 14 * density));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins((int) (4 * density), 0, (int) (4 * density), 0);
         tv.setLayoutParams(lp);
         tv.setClickable(true);
         tv.setFocusable(true);

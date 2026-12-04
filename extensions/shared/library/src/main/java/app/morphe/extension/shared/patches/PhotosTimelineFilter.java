@@ -30,6 +30,7 @@ import java.util.Set;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.diagnostics.SafeLog;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
 
 /**
  * Manages timeline folder filtering:
@@ -467,20 +468,40 @@ public final class PhotosTimelineFilter {
         listLayout.setPadding(0, (int) (8 * density), 0, (int) (8 * density));
 
         for (DeviceFolder folder : allFolders) {
-            LinearLayout item = new LinearLayout(activity);
+            final LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.HORIZONTAL);
             item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setMinimumHeight((int) (56 * density));
+            item.setClickable(true);
+            item.setFocusable(true);
+            int pH = (int) (12 * density);
             int pV = (int) (10 * density);
-            item.setPadding((int) (6 * density), pV, (int) (6 * density), pV);
+            item.setPadding(pH, pV, pH, pV);
+            LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            itemLp.bottomMargin = (int) (8 * density);
+            item.setLayoutParams(itemLp);
 
-            CheckBox cb = new CheckBox(activity);
-            cb.setChecked(workingSet.contains(folder.bucketId));
+            final CheckBox cb = new CheckBox(activity);
+            final boolean initialChecked = workingSet.contains(folder.bucketId);
+            cb.setChecked(initialChecked);
+            Runnable syncCardStyle = () -> {
+                boolean checked = cb.isChecked();
+                int fill = checked ? theme.cardActive : theme.surfaceContainer;
+                int stroke = checked ? theme.cardBorderActive : theme.cardBorder;
+                int strokePx = checked ? (int) (2 * density) : (int) Math.max(1, density);
+                item.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                        fill, 0x225AE3CF, stroke, strokePx, 14 * density));
+            };
+            syncCardStyle.run();
+
             cb.setOnCheckedChangeListener((btn, checked) -> {
                 if (checked) {
                     workingSet.add(folder.bucketId);
                 } else {
                     workingSet.remove(folder.bucketId);
                 }
+                syncCardStyle.run();
             });
 
             LinearLayout textCol = new LinearLayout(activity);

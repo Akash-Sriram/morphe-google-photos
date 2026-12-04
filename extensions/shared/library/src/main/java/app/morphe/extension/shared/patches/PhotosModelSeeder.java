@@ -45,6 +45,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
+import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.graphics.drawable.Drawable;
 
 public final class PhotosModelSeeder {
     private static final Object LOCK = new Object();
@@ -972,51 +978,110 @@ public final class PhotosModelSeeder {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
         float density = activity.getResources().getDisplayMetrics().density;
-        boolean isDark = Utils.isDarkModeEnabled();
-        int bgColor = isDark ? 0xFF1E1F22 : 0xFFFFFFFF;
-        int cardColor = isDark ? 0xFF2B2D31 : 0xFFF2F4F7;
-        int textPrimary = isDark ? 0xFFF2F3F5 : 0xFF1A1A1A;
-        int textSecondary = isDark ? 0xFF949BA4 : 0xFF666666;
-        int primaryColor = 0xFF1E5AA8;
-        int successColor = 0xFF2E7D32;
-        int errorColor = 0xFFD32F2F;
-        int warningColor = 0xFFED6C02;
+        Theme theme = Theme.get(activity);
+        boolean isLarge = PhenotypeFlagManager.isLargeScreen(activity);
+        int warningColor = theme.isDark ? 0xFFFFB74D : 0xFFB45309;
 
-        Dialog dialog = new Dialog(activity);
+        Dialog dialog = isLarge
+                ? new Dialog(activity)
+                : new Dialog(activity, android.R.style.Theme_DeviceDefault_NoActionBar);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        Window win = dialog.getWindow();
+        if (win != null && !isLarge) {
+            MorpheUiPrimitives.applyWindowChrome(win, theme);
+        }
+
+        int sidePad = (int) (16 * density);
+        int topBasePad = (int) (8 * density);
+        int bottomBasePad = (int) (16 * density);
+        int fallbackStatusPx = MorpheUiPrimitives.resolveFallbackStatusBarHeight(activity, density);
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(bgColor);
-        bg.setCornerRadius(24 * density);
-        root.setBackground(bg);
-        int pad = (int) (20 * density);
-        root.setPadding(pad, pad, pad, pad);
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (isLarge) {
+            root.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                    theme.surface, theme.cardBorder, (int) Math.max(1, density), 28 * density));
+            MorpheUiPrimitives.clipToRoundedRect(root, 28 * density);
+        } else {
+            root.setBackgroundColor(theme.surface);
+        }
 
-        // Header
+        // Top Header Bar
+        LinearLayout topBar = new LinearLayout(activity);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(sidePad, isLarge ? (int) (12 * density) : (fallbackStatusPx + topBasePad), sidePad, (int) (8 * density));
+
+        if (!isLarge) {
+            Drawable backDrawable = PhenotypeFlagManager.getStockDrawable(activity, "quantum_gm_ic_arrow_back_vd_theme_24", theme.textPrimary);
+            if (backDrawable == null) {
+                backDrawable = new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_ARROW_BACK, theme.textPrimary);
+            }
+            View btnBack = MorpheUiPrimitives.createHeaderIconButton(
+                    activity, backDrawable, density, theme, "Navigate back", dialog::dismiss);
+            ((LinearLayout.LayoutParams) btnBack.getLayoutParams()).setMargins((int) (-8 * density), 0, (int) (4 * density), 0);
+            topBar.addView(btnBack);
+        } else {
+            FrameLayout iconBox = new FrameLayout(activity);
+            int ibSize = (int) (36 * density);
+            LinearLayout.LayoutParams ibLp = new LinearLayout.LayoutParams(ibSize, ibSize);
+            ibLp.rightMargin = (int) (10 * density);
+            iconBox.setLayoutParams(ibLp);
+            iconBox.setBackground(MorpheUiPrimitives.roundedDrawable(theme.primaryContainer, 10 * density));
+            ImageView ivLead = new ImageView(activity);
+            ivLead.setImageDrawable(new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_DOWNLOAD, theme.onPrimaryContainer));
+            iconBox.addView(ivLead, new FrameLayout.LayoutParams((int) (20 * density), (int) (20 * density), Gravity.CENTER));
+            topBar.addView(iconBox);
+        }
+
+        LinearLayout titleCol = new LinearLayout(activity);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         TextView tvTitle = new TextView(activity);
-        tvTitle.setText("🤖 On-Device AI Models");
-        tvTitle.setTextSize(18f);
-        tvTitle.setTypeface(null, Typeface.BOLD);
-        tvTitle.setTextColor(textPrimary);
-        root.addView(tvTitle);
+        tvTitle.setText("On-Device AI Models");
+        tvTitle.setTextSize(19f);
+        tvTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        tvTitle.setTextColor(theme.textPrimary);
+        titleCol.addView(tvTitle);
 
         TextView tvSub = new TextView(activity);
         tvSub.setText("Cryptographic Health & Integrity Manager");
-        tvSub.setTextSize(12f);
-        tvSub.setTextColor(textSecondary);
-        tvSub.setPadding(0, (int) (2 * density), 0, (int) (12 * density));
-        root.addView(tvSub);
+        tvSub.setTextSize(12.5f);
+        tvSub.setTextColor(theme.textSecondary);
+        titleCol.addView(tvSub);
+        topBar.addView(titleCol);
+
+        if (isLarge) {
+            View btnClose = MorpheUiPrimitives.createHeaderIconButton(
+                    activity,
+                    new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_CLOSE, theme.textSecondary),
+                    density, theme, "Close", dialog::dismiss);
+            topBar.addView(btnClose);
+        }
+        root.addView(topBar);
+
+        View topDiv = new View(activity);
+        topDiv.setBackgroundColor(theme.outline);
+        topDiv.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, (int) Math.max(1, density)));
+        root.addView(topDiv);
+
+        // Main Body
+        LinearLayout body = new LinearLayout(activity);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(sidePad, (int) (14 * density), sidePad, bottomBasePad);
+        body.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         // Summary & Health Card
         LinearLayout sumCard = new LinearLayout(activity);
         sumCard.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable scBg = new GradientDrawable();
-        scBg.setColor(cardColor);
-        scBg.setCornerRadius(14 * density);
-        sumCard.setBackground(scBg);
-        int cPad = (int) (14 * density);
+        sumCard.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                theme.headerCardBg, theme.cardBorder, (int) Math.max(1, density), 18 * density));
+        int cPad = (int) (16 * density);
         sumCard.setPadding(cPad, cPad, cPad, cPad);
 
         File modelsDir = new File(activity.getFilesDir(), MDD_MODELS_REL_PATH);
@@ -1025,54 +1090,55 @@ public final class PhotosModelSeeder {
         boolean hasZero = hasZeroByteFiles(modelsDir);
 
         TextView tvStatus = new TextView(activity);
-        tvStatus.setTextSize(14f);
-        tvStatus.setTypeface(null, Typeface.BOLD);
+        tvStatus.setTextSize(15f);
+        tvStatus.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         if (currentCount >= expectedTotal && expectedTotal > 0 && !hasZero) {
-            tvStatus.setText("🟢 " + currentCount + " / " + expectedTotal + " Models Installed (Healthy)");
-            tvStatus.setTextColor(successColor);
+            tvStatus.setText(currentCount + " / " + expectedTotal + " Models Installed (Healthy)");
+            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
         } else if (hasZero) {
-            tvStatus.setText("🔴 Corrupted or truncated models detected!");
-            tvStatus.setTextColor(errorColor);
+            tvStatus.setText("Corrupted or truncated models detected");
+            tvStatus.setTextColor(MorpheUiPrimitives.dangerFg(theme));
         } else {
-            tvStatus.setText("🟡 " + currentCount + " / " + expectedTotal + " Models Cached (Incomplete)");
+            tvStatus.setText(currentCount + " / " + expectedTotal + " Models Cached (Incomplete)");
             tvStatus.setTextColor(warningColor);
         }
         sumCard.addView(tvStatus);
 
         TextView tvHealthDetail = new TextView(activity);
-        tvHealthDetail.setText("SHA-1 integrity verification backed by authentic Google MDD manifests.");
-        tvHealthDetail.setTextSize(11.5f);
-        tvHealthDetail.setTextColor(textSecondary);
-        tvHealthDetail.setPadding(0, (int) (4 * density), 0, (int) (8 * density));
+        tvHealthDetail.setText("SHA-1 integrity verification backed by Google MDD manifests.");
+        tvHealthDetail.setTextSize(12.5f);
+        tvHealthDetail.setTextColor(theme.textSecondary);
+        tvHealthDetail.setPadding(0, (int) (4 * density), 0, (int) (12 * density));
         sumCard.addView(tvHealthDetail);
 
-        // Health Action Pill inside Card
         TextView btnHealthCheck = new TextView(activity);
-        btnHealthCheck.setText("🩺 Run Health Check & Self-Repair");
-        btnHealthCheck.setTextSize(12.5f);
-        btnHealthCheck.setTypeface(null, Typeface.BOLD);
-        btnHealthCheck.setTextColor(0xFFFFFFFF);
+        btnHealthCheck.setText("Run Health Check & Self-Repair");
+        btnHealthCheck.setTextSize(13f);
+        btnHealthCheck.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnHealthCheck.setTextColor(theme.onPrimary);
         btnHealthCheck.setGravity(Gravity.CENTER);
-        GradientDrawable hcBg = new GradientDrawable();
-        hcBg.setColor(primaryColor);
-        hcBg.setCornerRadius(10 * density);
-        btnHealthCheck.setBackground(hcBg);
-        btnHealthCheck.setPadding((int) (12 * density), (int) (8 * density), (int) (12 * density), (int) (8 * density));
+        btnHealthCheck.setMinimumHeight((int) (44 * density));
+        btnHealthCheck.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                theme.primary, 0x22FFFFFF, theme.primary, 0, 12 * density));
+        btnHealthCheck.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
+        btnHealthCheck.setClickable(true);
+        btnHealthCheck.setFocusable(true);
         sumCard.addView(btnHealthCheck);
 
-        root.addView(sumCard);
+        body.addView(sumCard);
 
         // Scrollable Groups List
         ScrollView sv = new ScrollView(activity);
-        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (int) (260 * density));
+        LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         svLp.topMargin = (int) (12 * density);
-        svLp.bottomMargin = (int) (14 * density);
+        svLp.bottomMargin = (int) (12 * density);
         sv.setLayoutParams(svLp);
 
         LinearLayout listLayout = new LinearLayout(activity);
         listLayout.setOrientation(LinearLayout.VERTICAL);
         sv.addView(listLayout);
-        root.addView(sv);
+        body.addView(sv);
 
         // Method to populate group rows
         Map<String, List<ModelEntry>> allGroups = parseAllGroupsFromManifests();
@@ -1108,50 +1174,52 @@ public final class PhotosModelSeeder {
                 LinearLayout gRow = new LinearLayout(activity);
                 gRow.setOrientation(LinearLayout.HORIZONTAL);
                 gRow.setGravity(Gravity.CENTER_VERTICAL);
-                GradientDrawable grBg = new GradientDrawable();
-                grBg.setColor(cardColor);
-                grBg.setCornerRadius(10 * density);
-                gRow.setBackground(grBg);
-                gRow.setPadding((int) (12 * density), (int) (10 * density), (int) (12 * density), (int) (10 * density));
+                gRow.setMinimumHeight((int) (60 * density));
+                gRow.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                        theme.surfaceContainer, theme.cardBorder, (int) Math.max(1, density), 14 * density));
+                gRow.setPadding((int) (14 * density), (int) (10 * density), (int) (14 * density), (int) (10 * density));
                 LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                rLp.bottomMargin = (int) (6 * density);
+                rLp.bottomMargin = (int) (8 * density);
                 gRow.setLayoutParams(rLp);
 
                 LinearLayout tCol = new LinearLayout(activity);
                 tCol.setOrientation(LinearLayout.VERTICAL);
                 LinearLayout.LayoutParams tcLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                tcLp.rightMargin = (int) (10 * density);
                 tCol.setLayoutParams(tcLp);
 
                 TextView gTitle = new TextView(activity);
                 gTitle.setText(formatGroupName(groupName));
-                gTitle.setTextSize(13f);
-                gTitle.setTypeface(null, Typeface.BOLD);
-                gTitle.setTextColor(textPrimary);
+                gTitle.setTextSize(14f);
+                gTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                gTitle.setTextColor(theme.textPrimary);
                 tCol.addView(gTitle);
 
                 TextView gSub = new TextView(activity);
                 if (corruptedCount > 0) {
-                    gSub.setText("⚠️ " + corruptedCount + " corrupted file" + (corruptedCount > 1 ? "s" : "") + " (" + healthyCount + "/" + entries.size() + " verified)");
-                    gSub.setTextColor(errorColor);
+                    gSub.setText(corruptedCount + " corrupted file" + (corruptedCount > 1 ? "s" : "") + " (" + healthyCount + "/" + entries.size() + " verified)");
+                    gSub.setTextColor(MorpheUiPrimitives.dangerFg(theme));
                 } else {
                     gSub.setText(healthyCount + " of " + entries.size() + " files verified healthy");
-                    gSub.setTextColor(textSecondary);
+                    gSub.setTextColor(theme.textSecondary);
                 }
-                gSub.setTextSize(11f);
+                gSub.setTextSize(12f);
                 tCol.addView(gSub);
                 gRow.addView(tCol);
 
                 TextView badge = new TextView(activity);
-                badge.setTextSize(11f);
-                badge.setTypeface(null, Typeface.BOLD);
-                badge.setPadding((int) (8 * density), (int) (4 * density), (int) (8 * density), (int) (4 * density));
-                GradientDrawable bBg = new GradientDrawable();
-                bBg.setCornerRadius(8 * density);
+                badge.setTextSize(12f);
+                badge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                badge.setGravity(Gravity.CENTER);
+                badge.setMinimumHeight((int) (36 * density));
+                badge.setPadding((int) (12 * density), (int) (6 * density), (int) (12 * density), (int) (6 * density));
 
                 if (corruptedCount > 0) {
-                    badge.setText("⚠️ Fix");
-                    badge.setTextColor(0xFFFFFFFF);
-                    bBg.setColor(errorColor);
+                    badge.setText("Repair");
+                    badge.setTextColor(MorpheUiPrimitives.dangerFg(theme));
+                    badge.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                            MorpheUiPrimitives.dangerBg(theme), 0x22FFFFFF, MorpheUiPrimitives.dangerFg(theme),
+                            (int) Math.max(1, density), 10 * density));
                     badge.setClickable(true);
                     badge.setFocusable(true);
                     badge.setOnClickListener(v -> {
@@ -1161,8 +1229,8 @@ public final class PhotosModelSeeder {
                             boolean success = downloadGroup(activity, groupName);
                             activity.runOnUiThread(() -> {
                                 int newCount = countModelsInDir(modelsDir);
-                                tvStatus.setText((newCount >= expectedTotal ? "🟢 " : "🟡 ") + newCount + " / " + expectedTotal + " Models Installed");
-                                tvStatus.setTextColor(newCount >= expectedTotal ? successColor : 0xFFE5A50A);
+                                tvStatus.setText(newCount + " / " + expectedTotal + " Models Installed");
+                                tvStatus.setTextColor(newCount >= expectedTotal ? MorpheUiPrimitives.successFg(theme) : warningColor);
                                 if (success) {
                                     Toast.makeText(activity, "Repaired group: " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 } else {
@@ -1173,13 +1241,16 @@ public final class PhotosModelSeeder {
                         }).start();
                     });
                 } else if (healthyCount >= entries.size() && !entries.isEmpty()) {
-                    badge.setText("✓ Healthy");
-                    badge.setTextColor(0xFFFFFFFF);
-                    bBg.setColor(successColor);
+                    badge.setText("Healthy");
+                    badge.setTextColor(MorpheUiPrimitives.successFg(theme));
+                    badge.setBackground(MorpheUiPrimitives.outlinedDrawable(
+                            MorpheUiPrimitives.successBg(theme), MorpheUiPrimitives.successFg(theme),
+                            (int) Math.max(1, density), 10 * density));
                 } else {
-                    badge.setText("⬇ Download");
-                    badge.setTextColor(0xFFFFFFFF);
-                    bBg.setColor(primaryColor);
+                    badge.setText("Download");
+                    badge.setTextColor(theme.onPrimary);
+                    badge.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                            theme.primary, 0x22FFFFFF, theme.primary, 0, 10 * density));
                     badge.setClickable(true);
                     badge.setFocusable(true);
                     badge.setOnClickListener(v -> {
@@ -1189,8 +1260,8 @@ public final class PhotosModelSeeder {
                             boolean success = downloadGroup(activity, groupName);
                             activity.runOnUiThread(() -> {
                                 int newCount = countModelsInDir(modelsDir);
-                                tvStatus.setText((newCount >= expectedTotal ? "🟢 " : "🟡 ") + newCount + " / " + expectedTotal + " Models Installed");
-                                tvStatus.setTextColor(newCount >= expectedTotal ? successColor : 0xFFE5A50A);
+                                tvStatus.setText(newCount + " / " + expectedTotal + " Models Installed");
+                                tvStatus.setTextColor(newCount >= expectedTotal ? MorpheUiPrimitives.successFg(theme) : warningColor);
                                 if (success) {
                                     Toast.makeText(activity, "Installed group: " + formatGroupName(groupName), Toast.LENGTH_SHORT).show();
                                 } else {
@@ -1201,7 +1272,6 @@ public final class PhotosModelSeeder {
                         }).start();
                     });
                 }
-                badge.setBackground(bBg);
                 gRow.addView(badge);
 
                 listLayout.addView(gRow);
@@ -1218,25 +1288,23 @@ public final class PhotosModelSeeder {
             repairAllModelsAsync(activity, new HealthRepairCallback() {
                 @Override
                 public void onProgress(String status, int current, int total) {
-                    activity.runOnUiThread(() -> {
-                        btnHealthCheck.setText(status);
-                    });
+                    activity.runOnUiThread(() -> btnHealthCheck.setText(status));
                 }
 
                 @Override
                 public void onComplete(ModelHealthReport finalReport) {
                     activity.runOnUiThread(() -> {
                         btnHealthCheck.setEnabled(true);
-                        btnHealthCheck.setText("✓ Integrity Verified");
+                        btnHealthCheck.setText("Integrity Verified");
                         if (finalReport != null && finalReport.isAllHealthy()) {
-                            tvStatus.setText("🟢 All " + finalReport.totalExpected + " Models Verified Healthy");
-                            tvStatus.setTextColor(successColor);
-                            Toast.makeText(activity, "✅ All on-device AI models passed integrity check!", Toast.LENGTH_LONG).show();
+                            tvStatus.setText("All " + finalReport.totalExpected + " Models Verified Healthy");
+                            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
+                            Toast.makeText(activity, "All on-device AI models passed integrity check", Toast.LENGTH_LONG).show();
                         } else {
                             int healthy = finalReport != null ? finalReport.healthyCount : 0;
                             int total = finalReport != null ? finalReport.totalExpected : expectedTotal;
-                            tvStatus.setText("🟢 " + healthy + " / " + total + " Models Verified Healthy");
-                            tvStatus.setTextColor(successColor);
+                            tvStatus.setText(healthy + " / " + total + " Models Verified Healthy");
+                            tvStatus.setTextColor(MorpheUiPrimitives.successFg(theme));
                         }
                         refreshGroups[0].run();
                     });
@@ -1244,30 +1312,19 @@ public final class PhotosModelSeeder {
             });
         });
 
-        // Action Buttons Row
-        LinearLayout btnRow = new LinearLayout(activity);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.END);
-
-        TextView btnClose = new TextView(activity);
-        btnClose.setText("Close");
-        btnClose.setTextSize(13f);
-        btnClose.setTextColor(textPrimary);
-        btnClose.setTypeface(null, Typeface.BOLD);
-        btnClose.setPadding((int) (16 * density), (int) (10 * density), (int) (16 * density), (int) (10 * density));
-        btnClose.setOnClickListener(v -> dialog.dismiss());
-        btnRow.addView(btnClose);
-
+        // Primary Footer CTA
         TextView btnDownloadAll = new TextView(activity);
-        btnDownloadAll.setText("Verify & Seed All");
-        btnDownloadAll.setTextSize(13f);
-        btnDownloadAll.setTypeface(null, Typeface.BOLD);
-        btnDownloadAll.setTextColor(0xFFFFFFFF);
-        GradientDrawable dlBg = new GradientDrawable();
-        dlBg.setColor(primaryColor);
-        dlBg.setCornerRadius(10 * density);
-        btnDownloadAll.setBackground(dlBg);
-        btnDownloadAll.setPadding((int) (16 * density), (int) (10 * density), (int) (16 * density), (int) (10 * density));
+        btnDownloadAll.setText("Verify & Seed All Models");
+        btnDownloadAll.setTextSize(14f);
+        btnDownloadAll.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btnDownloadAll.setTextColor(theme.onPrimary);
+        btnDownloadAll.setGravity(Gravity.CENTER);
+        btnDownloadAll.setMinimumHeight((int) (46 * density));
+        btnDownloadAll.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                theme.primary, 0x22FFFFFF, theme.primary, 0, 14 * density));
+        btnDownloadAll.setPadding((int) (16 * density), (int) (12 * density), (int) (16 * density), (int) (12 * density));
+        btnDownloadAll.setClickable(true);
+        btnDownloadAll.setFocusable(true);
         btnDownloadAll.setOnClickListener(v -> {
             btnDownloadAll.setText("Healing models in background...");
             btnDownloadAll.setEnabled(false);
@@ -1275,29 +1332,35 @@ public final class PhotosModelSeeder {
             Toast.makeText(activity, "Started background verification and download for all AI models", Toast.LENGTH_LONG).show();
             dialog.dismiss();
         });
-        btnRow.addView(btnDownloadAll);
-        root.addView(btnRow);
+        body.addView(btnDownloadAll);
+        root.addView(body);
+
+        if (!isLarge) {
+            MorpheUiPrimitives.applyEdgeToEdgeInsets(
+                    root, topBar, body, sidePad, topBasePad, bottomBasePad, fallbackStatusPx);
+        }
 
         dialog.setContentView(root);
         dialog.show();
 
-        Window w = dialog.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            int screenWidth = activity.getResources().getDisplayMetrics().widthPixels;
-            w.setLayout(Math.min((int) (screenWidth * 0.92f), (int) (480 * density)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (isLarge) {
+            PhenotypeFlagManager.applyAdaptiveDialogBounds(dialog, activity);
+        } else if (win != null) {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            win.setGravity(Gravity.CENTER);
         }
     }
 
     private static String formatGroupName(String raw) {
         if (raw == null) return "AI Model Pack";
-        if (raw.toLowerCase().contains("magic") || raw.toLowerCase().contains("eraser") || raw.toLowerCase().contains("inpaint") || raw.toLowerCase().contains("buttercup") || raw.toLowerCase().contains("udon")) return "✨ Magic Eraser & Camouflage";
-        if (raw.toLowerCase().contains("portrait") || raw.toLowerCase().contains("face") || raw.toLowerCase().contains("relight") || raw.toLowerCase().contains("segmenter")) return "👤 Portrait Relight & Blur";
-        if (raw.toLowerCase().contains("sky") || raw.toLowerCase().contains("color_pop")) return "🌅 Sky Suggestions & Color Pop";
-        if (raw.toLowerCase().contains("cinematic") || raw.toLowerCase().contains("depth") || raw.toLowerCase().contains("3d")) return "🎬 Cinematic 3D Depth";
-        if (raw.toLowerCase().contains("unblur") || raw.toLowerCase().contains("mochi") || raw.toLowerCase().contains("psyduck")) return "🔍 Photo Unblur & Fix";
-        if (raw.toLowerCase().contains("cubelut") || raw.toLowerCase().contains("grainy") || raw.toLowerCase().contains("light_leak") || raw.toLowerCase().contains("tonefix")) return "🎨 Real Film & Texture Looks";
-        if (raw.toLowerCase().contains("template") || raw.toLowerCase().contains("collage")) return "📐 Collage & Layout Engine";
-        return "🧠 " + raw.replace("_", " ");
+        String lower = raw.toLowerCase();
+        if (lower.contains("magic") || lower.contains("eraser") || lower.contains("inpaint") || lower.contains("buttercup") || lower.contains("udon")) return "Magic Eraser & Camouflage";
+        if (lower.contains("portrait") || lower.contains("face") || lower.contains("relight") || lower.contains("segmenter")) return "Portrait Relight & Blur";
+        if (lower.contains("sky") || lower.contains("color_pop")) return "Sky Suggestions & Color Pop";
+        if (lower.contains("cinematic") || lower.contains("depth") || lower.contains("3d")) return "Cinematic 3D Depth";
+        if (lower.contains("unblur") || lower.contains("mochi") || lower.contains("psyduck")) return "Photo Unblur & Fix";
+        if (lower.contains("cubelut") || lower.contains("grainy") || lower.contains("light_leak") || lower.contains("tonefix")) return "Real Film & Texture Looks";
+        if (lower.contains("template") || lower.contains("collage")) return "Collage & Layout Engine";
+        return raw.replace("_", " ");
     }
 }

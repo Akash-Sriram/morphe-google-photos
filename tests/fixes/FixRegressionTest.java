@@ -202,8 +202,8 @@ public final class FixRegressionTest {
                 StandardCharsets.UTF_8);
         check(dialog.contains("SourceType.SHARED") && dialog.contains("shared conversations"),
                 "NativeToolkitDialog missing SHARED trash confirmation note (#99)");
-        check(dialog.contains("setTitle(\"Action Failed\")"),
-                "NativeToolkitDialog missing AlertDialog for long action failures (#99)");
+        check(dialog.contains("\"Action Failed\"") && dialog.contains("createM3MessageDialog("),
+                "NativeToolkitDialog missing themed M3 dialog for long action failures (#99)");
 
         String customBranding = Files.readString(
                 repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/branding/CustomBrandingPatch.kt"),
@@ -328,8 +328,51 @@ public final class FixRegressionTest {
                         && toolkitDlg.contains("showSmartBatchPickerDialog(")
                         && toolkitDlg.contains("showSafeLocalCleanDialog(")
                         && toolkitDlg.contains("THUMB_POOL")
-                        && !toolkitDlg.contains("Target Concurrency"),
-                "NativeToolkitDialog missing Smart Batch, Safe Local Clean, inline Step 3, docked bar removal, THUMB_POOL, or telemetry cleanup");
+                        && !toolkitDlg.contains("Target Concurrency")
+                        && toolkitDlg.contains("Export & Space Recovery")
+                        && toolkitDlg.contains("Organize & Curate")
+                        && toolkitDlg.contains("Privacy & Trash")
+                        && toolkitDlg.contains("buildHubSwitcher("),
+                "NativeToolkitDialog missing Smart Batch, Safe Local Clean, inline Step 3 categories, hub switcher, docked bar removal, THUMB_POOL, or telemetry cleanup");
+
+        String uiPrimitives = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/settings/MorpheUiPrimitives.java"),
+                StandardCharsets.UTF_8);
+        check(uiPrimitives.contains("HUB_SETTINGS")
+                        && uiPrimitives.contains("HUB_TOOLKIT")
+                        && uiPrimitives.contains("HUB_QUEUE")
+                        && uiPrimitives.contains("applyEdgeToEdgeInsets(")
+                        && uiPrimitives.contains("displayCutout()"),
+                "MorpheUiPrimitives missing unified hub switcher tabs or edge-to-edge cutout inset support");
+
+        String settingsScreen = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/settings/MorpheSettingsScreen.java"),
+                StandardCharsets.UTF_8);
+        check(settingsScreen.contains("buildHubSwitcher(")
+                        && settingsScreen.contains("etSearch")
+                        && settingsScreen.contains("tvHeroTitle")
+                        && !settingsScreen.contains("Toolkit & Storage")
+                        && !settingsScreen.contains("Open Google Photos Toolkit")
+                        && !settingsScreen.contains("Backup Spoof\\n")
+                        && !settingsScreen.contains("Toolkit: Ready")
+                        && !settingsScreen.contains("On-Device AI: OK"),
+                "MorpheSettingsScreen missing live status hero/search/hub switcher or retaining duplicate/stale rows");
+
+        String modelSeeder = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosModelSeeder.java"),
+                StandardCharsets.UTF_8);
+        check(modelSeeder.contains("Theme.get(activity)")
+                        && !modelSeeder.contains("0xFF1E1F22")
+                        && !modelSeeder.contains("🤖"),
+                "PhotosModelSeeder missing unified OLED/Light Theme or retaining legacy emojis");
+
+        String flagMgr = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhenotypeFlagManager.java"),
+                StandardCharsets.UTF_8);
+        check(flagMgr.contains("0xFF0C0F10")
+                        && flagMgr.contains("0xFF161B1D")
+                        && flagMgr.contains("0xFFA7B3B0"),
+                "PhenotypeFlagManager Theme missing OLED high-contrast dark surface/secondary text tokens");
     }
 
     private static void testDedupBreakerContainers() throws IOException {
