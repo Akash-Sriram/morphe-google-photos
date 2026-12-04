@@ -222,7 +222,7 @@ public class LocalCreationDownloader {
                 };
                 IntentFilter filter = new IntentFilter(ACTION_CLEAR_SAVED_MEMORIES);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
+                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED);
                 } else {
                     appCtx.registerReceiver(receiver, filter);
                 }

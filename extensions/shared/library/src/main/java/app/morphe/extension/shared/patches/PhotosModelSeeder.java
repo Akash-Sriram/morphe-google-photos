@@ -804,10 +804,15 @@ public final class PhotosModelSeeder {
     }
 
     private static String readFileToString(File file) throws IOException {
-        try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] data = new byte[(int) file.length()];
-            fis.read(data);
-            return new String(data, "UTF-8");
+        int initialCap = (int) Math.max(256L, Math.min(file.length(), 1024L * 1024L));
+        try (FileInputStream fis = new FileInputStream(file);
+             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(initialCap)) {
+            byte[] buf = new byte[8192];
+            int read;
+            while ((read = fis.read(buf)) != -1) {
+                baos.write(buf, 0, read);
+            }
+            return new String(baos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
         }
     }
 

@@ -132,10 +132,17 @@ fun MutableMethod.injectHideViewCall(
     viewRegister: Int,
     classDescriptor: String,
     targetMethod: String,
-) = addInstruction(
-    insertIndex,
-    "invoke-static { v$viewRegister }, $classDescriptor->$targetMethod(Landroid/view/View;)V",
-)
+) {
+    val invoke = if (viewRegister < 16) {
+        "invoke-static { v$viewRegister }"
+    } else {
+        "invoke-static/range { v$viewRegister .. v$viewRegister }"
+    }
+    addInstruction(
+        insertIndex,
+        "$invoke, $classDescriptor->$targetMethod(Landroid/view/View;)V",
+    )
+}
 
 /**
  * Inserts instructions at a given index, using the existing control flow label at that index.
@@ -999,7 +1006,7 @@ fun MutableMethod.returnEarly(value: Float) {
  * @see returnLate
  */
 fun MutableMethod.returnEarly(value: Double) {
-    check(returnType.first() == 'J') { RETURN_TYPE_MISMATCH }
+    check(returnType.first() == 'D') { RETURN_TYPE_MISMATCH }
     overrideReturnValue(value.toString(), false)
 }
 
@@ -1028,7 +1035,7 @@ fun MutableMethod.returnEarly(value: String) {
  */
 fun MutableMethod.returnEarly(value: Void?) {
     val returnType = returnType.first()
-    check(returnType == 'L' || returnType != '[') {
+    check(returnType == 'L' || returnType == '[') {
         RETURN_TYPE_MISMATCH
     }
     overrideReturnValue(false.toHexString(), false)
@@ -1162,8 +1169,14 @@ fun MutableMethod.returnLate(value: Void?) {
 
 private fun MutableMethod.overrideReturnValue(value: String, returnLate: Boolean) {
     val instructions = if (returnType == "Ljava/lang/String;" || returnType == "Ljava/lang/CharSequence;" ) {
+        val escaped = value
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
         """
-            const-string v0, "$value"
+            const-string v0, "$escaped"
             return-object v0
         """
     } else when (returnType.first()) {
@@ -1225,7 +1238,7 @@ private fun MutableMethod.overrideReturnValue(value: String, returnLate: Boolean
  * Remove the given AccessFlags from the field.
  */
 internal fun MutableField.removeFlags(vararg flags: AccessFlags) {
-    val bitField = flags.map { it.value }.reduce { acc, flag -> acc and flag }
+    val bitField = flags.map { it.value }.reduce { acc, flag -> acc or flag }
     this.accessFlags = this.accessFlags and bitField.inv()
 }
 
@@ -1237,7 +1250,7 @@ internal fun BytecodePatchContext.addStaticFieldToExtension(
     smaliInstructions: String
 ) {
     val mutableClass = mutableClassDefBy(className)
-    val objectCall = "$mutableClass->$fieldName:$objectClass"
+    val objectCall = "${mutableClass.type}->$fieldName:$objectClass"
 
     mutableClass.apply {
         methods.first { method -> method.name == methodName }.apply {

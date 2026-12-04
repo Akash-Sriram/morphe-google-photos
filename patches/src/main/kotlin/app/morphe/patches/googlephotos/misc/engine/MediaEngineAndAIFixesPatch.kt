@@ -157,16 +157,38 @@ internal val mediaEngineAndAIFixesPatch = bytecodePatch {
                     "Bound StoryFontResolver (target=$renderTargetType->$targetEnumMethod, desc=$fontDescType#$fontNameField,$fontWeightField,$fontItalicField)",
                 )
 
-                mutableMethodQ.addInstructions(0, """
-                    invoke-static { p0, p4, p6 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->resolveFontBytesForTarget(Landroid/content/Context;Ljava/lang/Object;Ljava/lang/Object;)[B
-                    move-result-object v0
-                    if-eqz v0, :cond_skip_custom_font
-                    invoke-static { v0 }, $immediateFutureCall
-                    move-result-object v0
-                    return-object v0
-                    :cond_skip_custom_font
-                    nop
-                """.trimIndent())
+                val implQ = mutableMethodQ.implementation
+                val paramRegsQ = (if (AccessFlags.STATIC.isSet(mutableMethodQ.accessFlags)) 0 else 1) +
+                    mutableMethodQ.parameterTypes.sumOf { if (it == "J" || it == "D") 2 else 1 }
+                val totalRegsQ = implQ?.registerCount ?: 0
+                val localsQ = totalRegsQ - paramRegsQ
+                val hookSetup = when {
+                    totalRegsQ < 16 -> "invoke-static { p0, p4, p6 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->resolveFontBytesForTarget(Landroid/content/Context;Ljava/lang/Object;Ljava/lang/Object;)[B"
+                    localsQ >= 3 -> """
+                        move-object/from16 v0, p0
+                        move-object/from16 v1, p4
+                        move-object/from16 v2, p6
+                        invoke-static { v0, v1, v2 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->resolveFontBytesForTarget(Landroid/content/Context;Ljava/lang/Object;Ljava/lang/Object;)[B
+                    """.trimIndent()
+                    else -> {
+                        Logger.getLogger("MediaEngineAndAIFixes").warning(
+                            "Skipped StoryFontResolver hook in ${mutableMethodQ.definingClass}->${mutableMethodQ.name}: totalRegs=$totalRegsQ, locals=$localsQ",
+                        )
+                        null
+                    }
+                }
+                if (hookSetup != null) {
+                    mutableMethodQ.addInstructions(0, """
+                        $hookSetup
+                        move-result-object v0
+                        if-eqz v0, :cond_skip_custom_font
+                        invoke-static { v0 }, $immediateFutureCall
+                        move-result-object v0
+                        return-object v0
+                        :cond_skip_custom_font
+                        nop
+                    """.trimIndent())
+                }
             }
         }
 
@@ -258,12 +280,12 @@ internal val mediaEngineAndAIFixesPatch = bytecodePatch {
                                     // Laqdz.d is the flat fallback gatekeeper: if true, it jumps to flat squircle.
                                     // We must force false (0x0) so it always bypasses the flat fallback!
                                     mutableBind.replaceInstruction(index, "nop")
-                                    mutableBind.replaceInstruction(index + 1, "const/4 v$reg, 0x0")
+                                    mutableBind.replaceInstruction(index + 1, "const/16 v$reg, 0x0")
                                 } else if (ref.name == "k") {
                                     // Laqdz.k is the graphic gatekeeper: if true, it prepares the graphic view and renders effect.
                                     // We must force true (0x1)!
                                     mutableBind.replaceInstruction(index, "nop")
-                                    mutableBind.replaceInstruction(index + 1, "const/4 v$reg, 0x1")
+                                    mutableBind.replaceInstruction(index + 1, "const/16 v$reg, 0x1")
                                 }
                             }
                         }
@@ -294,7 +316,11 @@ internal val mediaEngineAndAIFixesPatch = bytecodePatch {
                                 lapouClassDef.findMutableMethodOf(m).returnEarly(true)
                             }
                         }
-                    } catch (_: Throwable) {}
+                    } catch (e: Throwable) {
+                        Logger.getLogger("MediaEngineAndAIFixes").warning(
+                            "Failed to patch MemoriesFeatures ($memoriesFeaturesType): ${e.message}",
+                        )
+                    }
                 }
 
                 // 3. Inject Google Sans typography on memory card view

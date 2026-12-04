@@ -308,7 +308,16 @@ public final class PhotosTimelineFilter {
             if (dbs != null) {
                 for (String dbName : dbs) {
                     if (dbName != null && dbName.startsWith("gphotos") && dbName.endsWith(".db")) {
-                        try (android.database.sqlite.SQLiteDatabase db = context.openOrCreateDatabase(dbName, Context.MODE_PRIVATE, null)) {
+                        File dbFile = context.getDatabasePath(dbName);
+                        if (dbFile == null || !dbFile.exists()) continue;
+                        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(
+                                dbFile.getPath(),
+                                null,
+                                SQLiteDatabase.OPEN_READONLY
+                        )) {
+                            try (Cursor p = db.rawQuery("PRAGMA busy_timeout = 3000", null)) {
+                                if (p != null) p.moveToFirst();
+                            } catch (Throwable ignored) {}
                             try (Cursor c = db.rawQuery(
                                     "SELECT bucket_id, folder_name, filepath, COUNT(*) " +
                                     "FROM local_media WHERE (state = 0 OR state IS NULL) AND (trash_timestamp IS NULL OR trash_timestamp = 0) " +
@@ -335,7 +344,9 @@ public final class PhotosTimelineFilter {
                                     }
                                 }
                             }
-                        } catch (Throwable ignored) {}
+                        } catch (Throwable t) {
+                            SafeLog.w("PhotosTimelineFilter", "Failed reading " + dbName + " for device folders", t);
+                        }
                     }
                 }
             }

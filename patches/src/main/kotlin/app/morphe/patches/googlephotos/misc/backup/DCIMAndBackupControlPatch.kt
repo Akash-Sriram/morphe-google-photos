@@ -252,27 +252,31 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
                         it.parameterTypes[1] == "D"
                     }?.parameterTypes?.firstOrNull()
 
-                // Resolve NOT_UPLOADED enum field structurally from statusEnumType.<clinit>
+                // Resolve NOT_UPLOADED and QUEUED enum fields structurally from statusEnumType.<clinit>
                 var statusNotUploadedRef: FieldReference? = null
+                var statusQueuedRef: FieldReference? = null
                 if (statusEnumType != null) {
-                    val enumClassDef = classDefByOrNull(statusEnumType.toString())
-                    val clinitInsns = enumClassDef?.methods?.firstOrNull { it.name == "<clinit>" }
+                    val enumTypeName = statusEnumType.toString()
+                    val clinitInsns = classDefByOrNull(enumTypeName)?.methods?.firstOrNull { it.name == "<clinit>" }
                         ?.implementation?.instructions?.toList()
                     if (clinitInsns != null) {
-                        val strIdx = clinitInsns.indexOfFirst {
-                            it.getReference<StringReference>()?.string == "NOT_UPLOADED"
-                        }
-                        if (strIdx != -1) {
+                        fun findEnumField(enumName: String): FieldReference? {
+                            val strIdx = clinitInsns.indexOfFirst {
+                                it.getReference<StringReference>()?.string == enumName
+                            }
+                            if (strIdx == -1) return null
                             for (i in strIdx + 1 until minOf(strIdx + 8, clinitInsns.size)) {
                                 if (clinitInsns[i].opcode == Opcode.SPUT_OBJECT) {
                                     val fr = clinitInsns[i].getReference<FieldReference>()
-                                    if (fr != null && fr.definingClass == statusEnumType.toString() && fr.type == statusEnumType.toString()) {
-                                        statusNotUploadedRef = fr
-                                        break
+                                    if (fr != null && fr.definingClass == enumTypeName && fr.type == enumTypeName) {
+                                        return fr
                                     }
                                 }
                             }
+                            return null
                         }
+                        statusNotUploadedRef = findEnumField("NOT_UPLOADED")
+                        statusQueuedRef = findEnumField("QUEUED")
                     }
                 }
 
@@ -288,17 +292,32 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
                         }
                     }
 
-                    // The second-to-last SGET of the status enum is where stock loads QUEUED when account backup is enabled and status is NONE
-                    if (statusSgetIndices.size >= 2) {
-                        val targetIdx = statusSgetIndices[statusSgetIndices.size - 2]
-                        val targetInstr = instructions[targetIdx] as OneRegisterInstruction
+                    // Prefer exact match on resolved QUEUED field (usually second-to-last SGET),
+                    // falling back to size - 2 only if QUEUED could not be resolved from <clinit>.
+                    val candidateIdx = if (statusSgetIndices.size >= 2) {
+                        val positionalIdx = statusSgetIndices[statusSgetIndices.size - 2]
+                        val positionalRef = (instructions[positionalIdx] as? ReferenceInstruction)?.reference as? FieldReference
+                        when {
+                            statusQueuedRef == null || positionalRef == statusQueuedRef -> positionalIdx
+                            else -> statusSgetIndices.lastOrNull { idx ->
+                                (instructions[idx] as? ReferenceInstruction)?.reference == statusQueuedRef
+                            }
+                        }
+                    } else null
+
+                    if (candidateIdx != null) {
+                        val targetInstr = instructions[candidateIdx] as OneRegisterInstruction
                         val reg = targetInstr.registerA
                         mutableBadgeMethod.replaceInstruction(
-                            targetIdx,
+                            candidateIdx,
                             "sget-object v$reg, ${statusNotUploadedRef.definingClass}->${statusNotUploadedRef.name}:${statusNotUploadedRef.type}"
                         )
                         Logger.getLogger("DCIMAndBackupControl").info(
                             "Bound UploadStatusModelViewModel (${badgeMethod.definingClass}->${badgeMethod.name}, notUploaded=${statusNotUploadedRef.definingClass}->${statusNotUploadedRef.name})",
+                        )
+                    } else if (statusQueuedRef != null) {
+                        Logger.getLogger("DCIMAndBackupControl").warning(
+                            "UploadStatusModelViewModel: QUEUED enum SGET not found in ${badgeMethod.definingClass}->${badgeMethod.name}",
                         )
                     }
                 }

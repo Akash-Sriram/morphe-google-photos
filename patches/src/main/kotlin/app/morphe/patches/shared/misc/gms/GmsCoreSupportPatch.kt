@@ -18,6 +18,7 @@ import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.patch.InstallerType
 import app.morphe.patcher.patch.Option
 import app.morphe.patcher.patch.PatchAvailability
+import app.morphe.util.addInstructionsAtControlFlowLabel
 import app.morphe.util.asSequence
 import app.morphe.util.getNode
 import app.morphe.patches.shared.misc.gms.Constants.ACTIONS
@@ -31,8 +32,10 @@ import app.morphe.util.getReference
 import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction21c
+import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction31c
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -135,20 +138,30 @@ fun gmsCoreSupportPatch(
             }
 
             implementation.instructions.forEachIndexed { index, instruction ->
-                val string = ((instruction as? Instruction21c)?.reference as? StringReference)?.string
+                val string = ((instruction as? ReferenceInstruction)?.reference as? StringReference)?.string
                     ?: return@forEachIndexed
 
                 // Apply transformation.
                 val transformedString = transform(string) ?: return@forEachIndexed
 
-                mutableMethod.replaceInstruction(
-                    index,
-                    BuilderInstruction21c(
-                        Opcode.CONST_STRING,
-                        instruction.registerA,
-                        ImmutableStringReference(transformedString),
-                    ),
-                )
+                when (instruction) {
+                    is Instruction21c -> mutableMethod.replaceInstruction(
+                        index,
+                        BuilderInstruction21c(
+                            Opcode.CONST_STRING,
+                            instruction.registerA,
+                            ImmutableStringReference(transformedString),
+                        ),
+                    )
+                    is Instruction31c -> mutableMethod.replaceInstruction(
+                        index,
+                        BuilderInstruction31c(
+                            Opcode.CONST_STRING_JUMBO,
+                            instruction.registerA,
+                            ImmutableStringReference(transformedString),
+                        ),
+                    )
+                }
             }
         }
     }
@@ -220,7 +233,9 @@ fun gmsCoreSupportPatch(
                 return@indexOfFirst true
             }
 
-            replaceInstruction(index, "const-string v$register, \"$packageName\"")
+            if (index >= 0) {
+                replaceInstruction(index, "const-string v$register, \"$packageName\"")
+            }
         }
     }
 
@@ -278,14 +293,18 @@ fun gmsCoreSupportPatch(
                 val mutableMethod = mutableClassDefBy(method.definingClass).findMutableMethodOf(method)
                 // The registers of the header calls are the builder, the header name, then the value.
                 val certHeaderMatch = fingerprint.instructionMatches[3]
-                val certRegister = certHeaderMatch.instruction.registersUsed[2]
-                mutableMethod.addInstruction(
+                val certRegisters = certHeaderMatch.instruction.registersUsed
+                val packageNameMatch = fingerprint.instructionMatches[1]
+                val packageNameRegisters = packageNameMatch.instruction.registersUsed
+                if (certRegisters.size < 3 || packageNameRegisters.isEmpty()) return@let
+
+                val certRegister = certRegisters[2]
+                val packageNameRegister = packageNameRegisters.first()
+                mutableMethod.addInstructionsAtControlFlowLabel(
                     certHeaderMatch.index,
                     "const-string v$certRegister, \"$originalSignature\""
                 )
 
-                val packageNameMatch = fingerprint.instructionMatches[1]
-                val packageNameRegister = packageNameMatch.instruction.registersUsed.first()
                 mutableMethod.addInstruction(
                     packageNameMatch.index + 1,
                     "const-string v$packageNameRegister, \"$fromPackageName\""
@@ -674,20 +693,19 @@ fun gmsCoreSupportResourcePatch(
          * Patch the manifest to support GmsCore.
          */
         fun patchManifest() {
-            val transformations = mutableMapOf(
-                "com.google.android.c2dm" to "$GMS_CORE_VENDOR_GROUP_ID.android.c2dm",
-                "</queries>" to "<package android:name=\"$GMS_CORE_VENDOR_GROUP_ID.android.gms\"/></queries>",
-            )
-
+            val gmsPkgElement = "<package android:name=\"$GMS_CORE_VENDOR_GROUP_ID.android.gms\"/>"
             val manifest = get("AndroidManifest.xml")
-            manifest.writeText(
-                transformations.entries.fold(manifest.readText()) { acc, (from, to) ->
-                    acc.replace(
-                        from,
-                        to,
-                    )
-                },
+            var text = manifest.readText().replace(
+                "com.google.android.c2dm",
+                "$GMS_CORE_VENDOR_GROUP_ID.android.c2dm",
             )
+            text = when {
+                text.contains("</queries>") -> text.replace("</queries>", "$gmsPkgElement</queries>")
+                text.contains("<queries/>") -> text.replace("<queries/>", "<queries>$gmsPkgElement</queries>")
+                text.contains("</manifest>") -> text.replace("</manifest>", "<queries>$gmsPkgElement</queries>\n</manifest>")
+                else -> text
+            }
+            manifest.writeText(text)
         }
 
         patchManifest()

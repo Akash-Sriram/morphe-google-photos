@@ -82,7 +82,7 @@ private fun gmsCoreSupportResourcePatch() =
                 val manifest = document.getNode("manifest") as Element
                 val vc = manifest.getAttribute("android:versionCode")
                 if (!vc.isNullOrEmpty()) {
-                    PackageNameConfig.originalVersionCode = vc.toInt()
+                    vc.toIntOrNull()?.let { PackageNameConfig.originalVersionCode = it }
                 }
             }
         },

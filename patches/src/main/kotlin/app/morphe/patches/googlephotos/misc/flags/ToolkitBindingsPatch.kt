@@ -52,7 +52,10 @@ val toolkitBindingsPatch = bytecodePatch {
         val bindingsClass = mutableClassDefBy(TOOLKIT_BINDINGS_CLASS)
 
         fun bind(methodName: String, value: String?) {
-            if (value.isNullOrEmpty()) return
+            if (value.isNullOrEmpty()) {
+                logger.warning("ToolkitBindingsPatch: unresolved binding for $methodName")
+                return
+            }
             bindingsClass.methods.firstOrNull { it.name == methodName }?.returnEarly(value)
         }
 
