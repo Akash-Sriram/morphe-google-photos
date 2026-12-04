@@ -1,3 +1,17 @@
+## [1.20.0-dev.3](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.2...v1.20.0-dev.3) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Gms:** restore GNP target package spoof and spoof FIS headers ([#107](https://github.com/Akash-Sriram/morphe-google-photos/issues/107)) ([58b821a](https://github.com/Akash-Sriram/morphe-google-photos/commit/58b821a111054f3f93b643b8a81fb10bde29ad73))
+* **Google Photos - Patches:** harden register-width bytecode helpers and shared extensions ([778a77e](https://github.com/Akash-Sriram/morphe-google-photos/commit/778a77ed1e340c8fb5afc0dc724e60c06faf5fa6))
+
+### ✨ New Features
+
+* **Google Photos - Ai:** add auto-download pause toggle and cached model deletion ([#109](https://github.com/Akash-Sriram/morphe-google-photos/issues/109)) ([72f77c4](https://github.com/Akash-Sriram/morphe-google-photos/commit/72f77c47f2cc4f8a25f7cd81a9664c5755e4cad9))
+* **Google Photos - Compat:** add 8.3.0.1034681970 and promote 8.2.1.1030301731 to recommended ([caa2b39](https://github.com/Akash-Sriram/morphe-google-photos/commit/caa2b399f3101732b582541a43187bd16e0e56fa))
+* **Google Photos - Toolkit:** add smart batch export engine, fast launch UX, and stall recovery ([05ea674](https://github.com/Akash-Sriram/morphe-google-photos/commit/05ea674e4cbb802a5174e93732f43d423017e2ab))
+* **Google Photos - Ui:** overhaul Morphe Settings, Toolkit, Queue, and M3 dialogs ([4a86598](https://github.com/Akash-Sriram/morphe-google-photos/commit/4a865984061898f40d7b920f9dfa70ee0034e414))
+
 ## [1.20.0-dev.2](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.1...v1.20.0-dev.2) (2026-12-03)
 
 ### 🐛 Bug Fixes
