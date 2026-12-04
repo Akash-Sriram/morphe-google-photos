@@ -303,6 +303,48 @@ public final class MorpheSettingsScreen {
         content.addView(overviewCard);
 
         // ─────────────────────────────────────────────────────────────────────
+        // 1.1. Toolkit & Media Management (Top Priority Launch Access)
+        // ─────────────────────────────────────────────────────────────────────
+        content.addView(createSectionHeader(activity, density, theme, "Toolkit & Export"));
+        LinearLayout toolkitGroup = createCardContainer(activity, density, theme);
+
+        toolkitGroup.addView(createPreferenceItem(activity, density, theme,
+                "quantum_gm_ic_space_dashboard_vd_theme_24",
+                MaterialVectorDrawable.TYPE_TOOLKIT,
+                "Launch Google Photos Toolkit",
+                "Smart 20 GB batch exporter, Safe Offload, Safe Local Clean, and filters",
+                () -> {
+                    if (isDialog && onBack != null) onBack.run();
+                    NativeToolkitDialog.show(activity);
+                }));
+
+        toolkitGroup.addView(createItemDivider(activity, density, theme));
+
+        toolkitGroup.addView(createPreferenceItem(activity, density, theme,
+                "quantum_gm_ic_cloud_download_vd_theme_24",
+                MaterialVectorDrawable.TYPE_DOWNLOAD,
+                "Export Queue & Progress",
+                "Monitor active batch downloads, pause/resume, or retry failed items",
+                () -> {
+                    if (isDialog && onBack != null) onBack.run();
+                    app.morphe.extension.shared.patches.toolkit.ExportQueueDialog.show(activity);
+                }));
+
+        toolkitGroup.addView(createItemDivider(activity, density, theme));
+
+        toolkitGroup.addView(createPreferenceItem(activity, density, theme,
+                "quantum_gm_ic_delete_vd_theme_24",
+                MaterialVectorDrawable.TYPE_DELETE,
+                "Storage & Cache Cleaner",
+                "Purge thumbnail memory cache and transient download artifacts",
+                () -> {
+                    NativeToolkitDialog.clearCache();
+                    Toast.makeText(activity, "Morphe: Thumbnail and temporary cache cleared", Toast.LENGTH_SHORT).show();
+                }));
+
+        content.addView(toolkitGroup);
+
+        // ─────────────────────────────────────────────────────────────────────
         // 1.5. Backup Storage Profile
         // ─────────────────────────────────────────────────────────────────────
         content.addView(createSectionHeader(activity, density, theme, "Backup & Storage"));
@@ -395,36 +437,6 @@ public final class MorpheSettingsScreen {
                 () -> showResetFlagsDialog(activity, onBack, theme)));
 
         content.addView(flagsGroup);
-
-        // ─────────────────────────────────────────────────────────────────────
-        // 3. Native Toolkit & Media Utilities
-        // ─────────────────────────────────────────────────────────────────────
-        content.addView(createSectionHeader(activity, density, theme, "Toolkit & Media Management"));
-        LinearLayout toolkitGroup = createCardContainer(activity, density, theme);
-
-        toolkitGroup.addView(createPreferenceItem(activity, density, theme,
-                "quantum_gm_ic_space_dashboard_vd_theme_24",
-                MaterialVectorDrawable.TYPE_TOOLKIT,
-                "Launch Google Photos Toolkit",
-                "Batch creation downloader, deduplication, and media filtering",
-                () -> {
-                    if (isDialog && onBack != null) onBack.run();
-                    NativeToolkitDialog.show(activity);
-                }));
-
-        toolkitGroup.addView(createItemDivider(activity, density, theme));
-
-        toolkitGroup.addView(createPreferenceItem(activity, density, theme,
-                "quantum_gm_ic_delete_vd_theme_24",
-                MaterialVectorDrawable.TYPE_DELETE,
-                "Storage & Cache Cleaner",
-                "Purge thumbnail memory cache and transient download artifacts",
-                () -> {
-                    NativeToolkitDialog.clearCache();
-                    Toast.makeText(activity, "Morphe: Thumbnail and temporary cache cleared", Toast.LENGTH_SHORT).show();
-                }));
-
-        content.addView(toolkitGroup);
 
         // ─────────────────────────────────────────────────────────────────────
         // 4. On-Device AI & ML Models

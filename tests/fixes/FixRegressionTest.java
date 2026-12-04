@@ -1,5 +1,8 @@
 import app.morphe.extension.shared.patches.TimelineSqlRewriter;
+import app.morphe.extension.shared.patches.toolkit.DedupBreaker;
+import app.morphe.extension.shared.patches.toolkit.ToolkitBatchPlanner;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -7,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -227,12 +231,263 @@ public final class FixRegressionTest {
                 "PhotosTimelineFilter missing WAL-safe grid cache clear / restart (#106)");
     }
 
+    private static void testAuditHardeningInvariants(Path repoDir) throws IOException {
+        String bytecodeUtils = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/util/BytecodeUtils.kt"),
+                StandardCharsets.UTF_8);
+        check(bytecodeUtils.contains("invoke-static/range { v$viewRegister .. v$viewRegister }"),
+                "BytecodeUtils.injectHideViewCall missing /range handling");
+        check(bytecodeUtils.contains("returnType.first() == 'D'"),
+                "BytecodeUtils.returnEarly(Double) missing 'D' check");
+        check(bytecodeUtils.contains("check(returnType == 'L' || returnType == '[')"),
+                "BytecodeUtils.returnEarly(Void?) inverted array check");
+        check(bytecodeUtils.contains("acc or flag"),
+                "BytecodeUtils.removeFlags missing bitwise OR accumulator");
+
+        String hexPatchBuilder = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/shared/misc/hex/HexPatchBuilder.kt"),
+                StandardCharsets.UTF_8);
+        check(hexPatchBuilder.contains("require(replacementBytes.size <= bytes.size)"),
+                "HexPatchBuilder.Replacement missing replacement length check");
+
+        String resourceUtils = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/util/ResourceUtils.kt"),
+                StandardCharsets.UTF_8);
+        check(resourceUtils.contains("for (i in 0 until stringsNode.length)"),
+                "ResourceUtils.iterateXmlNodeChildren should iterate 0 until length");
+
+        String downloader = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/LocalCreationDownloader.java"),
+                StandardCharsets.UTF_8);
+        check(downloader.contains("RECEIVER_NOT_EXPORTED"),
+                "LocalCreationDownloader receiver should use RECEIVER_NOT_EXPORTED");
+
+        String timelineFilter = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosTimelineFilter.java"),
+                StandardCharsets.UTF_8);
+        check(timelineFilter.contains("SQLiteDatabase.OPEN_READONLY")
+                        && timelineFilter.contains("PRAGMA busy_timeout = 3000"),
+                "PhotosTimelineFilter.getDeviceFolders should open gphotos db READONLY with busy_timeout");
+
+        String notice = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/ExperimentalAppNoticePatch.java"),
+                StandardCharsets.UTF_8);
+        check(notice.contains("compareVersionNames("),
+                "ExperimentalAppNoticePatch should compare version segments numerically");
+
+        String gmsBackup = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/misc/gms/GmsCoreBackup.kt"),
+                StandardCharsets.UTF_8);
+        check(gmsBackup.contains("findDeadLowRegistersAt("),
+                "GmsCoreBackup should select provably dead low scratch registers via CFG liveness");
+
+        String sharedExt = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/misc/extension/SharedExtensionPatch.kt"),
+                StandardCharsets.UTF_8);
+        check(sharedExt.contains("FOREGROUND_SERVICE_DATA_SYNC")
+                        && sharedExt.contains("ExportForegroundService")
+                        && sharedExt.contains("dataSync"),
+                "SharedExtensionPatch missing ExportForegroundService manifest registration");
+
+        String engine = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/MediaExportEngine.java"),
+                StandardCharsets.UTF_8);
+        check(engine.contains("LARGE_LANE_CONCURRENCY = 2")
+                        && engine.contains("MAX_SMALL_LANE_CONCURRENCY = 5")
+                        && engine.contains("SAFE_OFFLOAD_BATCH_SIZE = 50")
+                        && engine.contains("entry.dedupTagged")
+                        && engine.contains("isTransferComplete(")
+                        && !engine.contains("°C")
+                        && !engine.contains("Target Concurrency"),
+                "MediaExportEngine missing 100GB lane/batch/dedup-guard/transfer-complete invariants or leaking thermal telemetry");
+
+        String trusted = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/requests/TrustedGoogleMedia.java"),
+                StandardCharsets.UTF_8);
+        check(trusted.contains("preAttachToken") && trusted.contains("openSingleConnection("),
+                "TrustedGoogleMedia missing proactive credential attachment optimization");
+
+        String fgService = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/ExportForegroundService.java"),
+                StandardCharsets.UTF_8);
+        check(fgService.contains("FOREGROUND_SERVICE_TYPE_DATA_SYNC")
+                        && fgService.contains("onTimeout("),
+                "ExportForegroundService missing dataSync foreground type or Android 15 onTimeout handler");
+
+        String queueDlg = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/ExportQueueDialog.java"),
+                StandardCharsets.UTF_8);
+        check(queueDlg.contains("ListView") && queueDlg.contains("BaseAdapter"),
+                "ExportQueueDialog should use recycled ListView adapter for large queues");
+
+        String toolkitDlg = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/NativeToolkitDialog.java"),
+                StandardCharsets.UTF_8);
+        check(toolkitDlg.contains("Choose Action (16)")
+                        && !toolkitDlg.contains("buildDockedBottomBar(")
+                        && toolkitDlg.contains("showSmartBatchPickerDialog(")
+                        && toolkitDlg.contains("showSafeLocalCleanDialog(")
+                        && toolkitDlg.contains("THUMB_POOL")
+                        && !toolkitDlg.contains("Target Concurrency"),
+                "NativeToolkitDialog missing Smart Batch, Safe Local Clean, inline Step 3, docked bar removal, THUMB_POOL, or telemetry cleanup");
+    }
+
+    private static void testDedupBreakerContainers() throws IOException {
+        Path tmpDir = Files.createTempDirectory("morphe-dedup-test");
+        try {
+            // 1. JPEG (SOI + APP0 + SOF0 marker)
+            Path jpg = tmpDir.resolve("sample.jpg");
+            Files.write(jpg, new byte[]{
+                    (byte) 0xFF, (byte) 0xD8,
+                    (byte) 0xFF, (byte) 0xE0, 0x00, 0x04, 0x00, 0x01,
+                    (byte) 0xFF, (byte) 0xC0, 0x00, 0x02
+            });
+            check(DedupBreaker.tag(jpg.toFile(), "morphe-reupload:jpg1"), "DedupBreaker failed on JPEG");
+            byte[] jpgOut = Files.readAllBytes(jpg);
+            check(jpgOut.length > 12 && (jpgOut[8] & 0xFF) == 0xFF && (jpgOut[9] & 0xFF) == 0xFE,
+                    "JPEG COM segment missing after tagging");
+
+            // 2. PNG (signature + IEND)
+            Path png = tmpDir.resolve("sample.png");
+            Files.write(png, new byte[]{
+                    (byte) 137, 80, 78, 71, 13, 10, 26, 10,
+                    0, 0, 0, 0, 73, 69, 78, 68, (byte) 174, 66, 96, (byte) 130
+            });
+            check(DedupBreaker.tag(png.toFile(), "morphe-reupload:png1"), "DedupBreaker failed on PNG");
+            byte[] pngOut = Files.readAllBytes(png);
+            check(pngOut.length > 20
+                            && pngOut[pngOut.length - 8] == 'I' && pngOut[pngOut.length - 7] == 'E'
+                            && pngOut[pngOut.length - 6] == 'N' && pngOut[pngOut.length - 5] == 'D',
+                    "PNG IEND trailer corrupted after tagging");
+
+            // 3. ISO-BMFF (ftyp box)
+            Path mp4 = tmpDir.resolve("sample.mp4");
+            Files.write(mp4, new byte[]{
+                    0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'
+            });
+            check(DedupBreaker.tag(mp4.toFile(), "morphe-reupload:mp41"), "DedupBreaker failed on ISO-BMFF");
+            byte[] mp4Out = Files.readAllBytes(mp4);
+            check(mp4Out.length > 12 && mp4Out[16] == 'f' && mp4Out[17] == 'r' && mp4Out[18] == 'e' && mp4Out[19] == 'e',
+                    "ISO-BMFF free box not appended");
+
+            // 4. GIF89a (header + minimal body + 0x3B trailer)
+            Path gif = tmpDir.resolve("sample.gif");
+            Files.write(gif, new byte[]{
+                    'G', 'I', 'F', '8', '9', 'a', 1, 0, 1, 0, 0, 0, 0, 0x2C, 0x3B
+            });
+            check(DedupBreaker.tag(gif.toFile(), "morphe-reupload:gif1"), "DedupBreaker failed on GIF");
+            byte[] gifOut = Files.readAllBytes(gif);
+            check(gifOut.length > 15 && (gifOut[gifOut.length - 1] & 0xFF) == 0x3B
+                            && (gifOut[14] & 0xFF) == 0x21 && (gifOut[15] & 0xFF) == 0xFE,
+                    "GIF Comment extension / 0x3B trailer invalid");
+
+            // 5. WebP (RIFF + VP8 chunk of 4 bytes)
+            Path webp = tmpDir.resolve("sample.webp");
+            Files.write(webp, new byte[]{
+                    'R', 'I', 'F', 'F',
+                    16, 0, 0, 0, // RIFF payload size = 16 (total 24 bytes)
+                    'W', 'E', 'B', 'P',
+                    'V', 'P', '8', ' ',
+                    4, 0, 0, 0,
+                    1, 2, 3, 4
+            });
+            check(DedupBreaker.tag(webp.toFile(), "morphe-reupload:webp1"), "DedupBreaker failed on WebP");
+            byte[] webpOut = Files.readAllBytes(webp);
+            long newRiffSz = (webpOut[4] & 0xFFL) | ((webpOut[5] & 0xFFL) << 8)
+                    | ((webpOut[6] & 0xFFL) << 16) | ((webpOut[7] & 0xFFL) << 24);
+            check(newRiffSz + 8L == webpOut.length && webpOut[24] == 'J' && webpOut[25] == 'U',
+                    "WebP RIFF container size mismatch after JUNK chunk append");
+
+            // 6. EBML (MKV / WebM)
+            Path mkv = tmpDir.resolve("sample.mkv");
+            ByteArrayOutputStream mkvBytes = new ByteArrayOutputStream();
+            mkvBytes.write(new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, (byte) 0x84, 0x42, (byte) 0x86, (byte) 0x81, 0x01});
+            mkvBytes.write(new byte[]{0x18, 0x53, (byte) 0x80, 0x67, (byte) 0x84, 0, 0, 0, 0});
+            Files.write(mkv, mkvBytes.toByteArray());
+            long origMkvLen = Files.size(mkv);
+            check(DedupBreaker.tag(mkv.toFile(), "morphe-reupload:mkv1"), "DedupBreaker failed on MKV/EBML");
+            byte[] mkvOut = Files.readAllBytes(mkv);
+            check(mkvOut.length > origMkvLen && (mkvOut[(int) origMkvLen] & 0xFF) == 0xEC,
+                    "MKV/EBML Void element missing after tagging");
+
+            // 7. Unknown/corrupt format must fail cleanly rather than corrupting file
+            Path unknown = tmpDir.resolve("unknown.bin");
+            byte[] rawUnknown = "NOTMEDIA_PAYLOAD".getBytes(StandardCharsets.UTF_8);
+            Files.write(unknown, rawUnknown);
+            check(!DedupBreaker.tag(unknown.toFile(), "morphe-reupload:unk"),
+                    "Unsupported file should return false from DedupBreaker.tag");
+            check(Arrays.equals(Files.readAllBytes(unknown), rawUnknown),
+                    "Unsupported file bytes must remain unmodified");
+        } finally {
+            try (Stream<Path> walk = Files.walk(tmpDir)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                    try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+                });
+            }
+        }
+    }
+
+    private static void testToolkitBatchPlanner() {
+        long gb = 1024L * 1024L * 1024L;
+        check(ToolkitBatchPlanner.computeSafeBatchBudgetBytes(40L * gb, 5L * gb, 0L) == 35L * gb,
+                "Auto-fit budget should leave 5 GB reserve from 40 GB");
+        check(ToolkitBatchPlanner.computeSafeBatchBudgetBytes(40L * gb, 5L * gb, 25L * gb) == 25L * gb,
+                "Custom 25 GB cap under 35 GB usable should be respected");
+        check(ToolkitBatchPlanner.computeSafeBatchBudgetBytes(3L * gb, 5L * gb, 10L * gb) == 0L,
+                "Low storage under reserve must return 0 budget");
+
+        long[] sizes = new long[]{20L * gb, 18L * gb, 12L * gb, 10L * gb, 3L * gb};
+        boolean[] done = new boolean[]{true, false, false, false, false};
+        ToolkitBatchPlanner.BatchSelection sel = ToolkitBatchPlanner.selectBatchIndices(sizes, done, 30L * gb, 0);
+        // index 0 is skipped (already done), index 1 (18 GB) fits, index 2 (12 GB) brings total to exact 30 GB
+        check(sel.selectedIndices.equals(Arrays.asList(1, 2))
+                        && sel.totalBytes == 30L * gb
+                        && sel.skippedAlreadyDone == 1,
+                "Smart batch slicer packed unexpected indices/sum: " + sel.selectedIndices + " sum=" + sel.totalBytes);
+
+        // Oversized single item (> budget) skipped so subsequent smaller item still packs
+        ToolkitBatchPlanner.BatchSelection outlier = ToolkitBatchPlanner.selectBatchIndices(
+                new long[]{40L * gb, 8L * gb}, new boolean[]{false, false}, 20L * gb, 0);
+        check(outlier.selectedIndices.equals(Collections.singletonList(1)) && outlier.skippedTooLarge == 1,
+                "Oversized outlier should be skipped rather than halting batch");
+
+        check(ToolkitBatchPlanner.evaluateLocalCleanCandidate(false, false, false, 100, 100, 1000L, 0L, false)
+                        == ToolkitBatchPlanner.LocalCleanVerdict.BLOCKED_NOT_BACKED_UP,
+                "Un-uploaded export must be blocked from Safe Local Clean");
+        check(ToolkitBatchPlanner.evaluateLocalCleanCandidate(true, false, true, 100, 100, 1000L, 0L, false)
+                        == ToolkitBatchPlanner.LocalCleanVerdict.BLOCKED_UPLOAD_IN_PROGRESS,
+                "In-progress upload must be blocked from Safe Local Clean");
+        check(ToolkitBatchPlanner.evaluateLocalCleanCandidate(true, true, false, 100, 100, 1000L, 0L, false)
+                        == ToolkitBatchPlanner.LocalCleanVerdict.BLOCKED_TRASH_EXISTS,
+                "Trashed entry for same dedup key must block Safe Local Clean");
+        check(ToolkitBatchPlanner.evaluateLocalCleanCandidate(true, false, false, 100, 100, 1000L, 5000L, false)
+                        == ToolkitBatchPlanner.LocalCleanVerdict.BLOCKED_STILL_QUOTA_CONSUMING,
+                "Quota-consuming cloud item must be blocked unless explicitly allowed");
+        check(ToolkitBatchPlanner.evaluateLocalCleanCandidate(true, false, false, 1920, 1080, 500000L, 0L, false)
+                        == ToolkitBatchPlanner.LocalCleanVerdict.SAFE_TO_DELETE,
+                "Verified zero-quota active cloud copy must pass Safe Local Clean");
+
+        check(ToolkitBatchPlanner.parseContentRangeTotal("bytes 100-999/1000") == 1000L
+                        && ToolkitBatchPlanner.parseContentRangeTotal("bytes */52000000") == 52000000L
+                        && ToolkitBatchPlanner.parseContentRangeTotal("bytes */*") == -1L,
+                "Content-Range total parsing failed");
+        check(ToolkitBatchPlanner.isTransferComplete(52_000_000L, 52_000_000L, true),
+                "Complete server Content-Length below DB size_bytes must complete without looping");
+        check(!ToolkitBatchPlanner.isTransferComplete(25_000_000L, 52_000_000L, true),
+                "Short read below server Content-Length must remain incomplete for resume");
+        check(ToolkitBatchPlanner.isTransferComplete(12_345L, -1L, true),
+                "Chunked stream reaching clean EOF with unknown Content-Length must complete");
+    }
+
     public static void main(String[] args) throws Exception {
         Path repoDir = Paths.get("").toAbsolutePath();
         testTimelineSqlRewriter(args);
         testNoBareTrailingSmaliLabels(repoDir);
         testRepoBundleIcon(repoDir);
         testToolkitSharedTrashAndBranding(repoDir);
+        testAuditHardeningInvariants(repoDir);
+        testDedupBreakerContainers();
+        testToolkitBatchPlanner();
         System.out.println("Passed " + checks + " fix regression checks.");
     }
 }

@@ -2,6 +2,7 @@ package app.morphe.extension.shared.patches.toolkit;
 
 import android.app.Activity;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -195,6 +196,9 @@ public class StorageScanner {
 
         // 21. Sort by size
         public boolean sortBySize = true;
+
+        // 22. Smart batch cumulative byte cap (0 = disabled, -1 = auto-fit free device storage, > 0 = cap bytes)
+        public long maxCumulativeBytes = 0L;
 
         // Limit (matching Google Photos max album limit)
         public int limit = 20000;
@@ -5777,6 +5781,351 @@ public class StorageScanner {
             if (db != null) try { db.close(); } catch (Throwable ignored) {}
         }
         return null;
+    }
+
+    public static final class LocalExportFile {
+        public final Uri contentUri;
+        public final String filePath;
+        public final String displayName;
+        public final long sizeBytes;
+        public final String dedupKey;
+        public final ToolkitBatchPlanner.LocalCleanVerdict verdict;
+
+        public LocalExportFile(Uri contentUri, String filePath, String displayName,
+                               long sizeBytes, String dedupKey,
+                               ToolkitBatchPlanner.LocalCleanVerdict verdict) {
+            this.contentUri = contentUri;
+            this.filePath = filePath;
+            this.displayName = displayName;
+            this.sizeBytes = sizeBytes;
+            this.dedupKey = dedupKey;
+            this.verdict = verdict;
+        }
+    }
+
+    public static final class LocalCleanScanResult {
+        public final List<LocalExportFile> safeFiles;
+        public final List<LocalExportFile> blockedFiles;
+        public final long safeBytes;
+        public final long blockedBytes;
+        public final int cloudTrashCount;
+        public final String errorMessage;
+
+        public LocalCleanScanResult(List<LocalExportFile> safeFiles,
+                                    List<LocalExportFile> blockedFiles,
+                                    long safeBytes, long blockedBytes,
+                                    int cloudTrashCount, String errorMessage) {
+            this.safeFiles = safeFiles;
+            this.blockedFiles = blockedFiles;
+            this.safeBytes = safeBytes;
+            this.blockedBytes = blockedBytes;
+            this.cloudTrashCount = cloudTrashCount;
+            this.errorMessage = errorMessage;
+        }
+    }
+
+    /**
+     * Scans {@code Pictures/GooglePhotos_Export} via MediaStore and cross-checks each file's exact
+     * {@code local_media} dedup key against {@code remote_media} so only confirmed, backed-up
+     * zero-quota (or allowed) cloud items are eligible for local cleanup.
+     */
+    public static LocalCleanScanResult scanExportFolderForSafeClean(Context context,
+                                                                    AccountInfo account,
+                                                                    boolean allowQuotaConsuming) {
+        List<LocalExportFile> safe = new ArrayList<>();
+        List<LocalExportFile> blocked = new ArrayList<>();
+        long safeBytes = 0L;
+        long blockedBytes = 0L;
+        int cloudTrashCount = 0;
+
+        if (context == null || account == null || account.dbPath == null) {
+            return new LocalCleanScanResult(safe, blocked, 0L, 0L, 0, "Missing account database");
+        }
+        File dbFile = new File(account.dbPath);
+        if (!dbFile.exists()) {
+            return new LocalCleanScanResult(safe, blocked, 0L, 0L, 0, "Photos database not found");
+        }
+
+        List<LocalExportFile> candidates = queryExportFolderMediaStore(context);
+        if (candidates.isEmpty()) {
+            return new LocalCleanScanResult(safe, blocked, 0L, 0L, 0, "");
+        }
+
+        SQLiteDatabase db = null;
+        try {
+            db = SQLiteDatabase.openDatabase(
+                    dbFile.getAbsolutePath(),
+                    null,
+                    SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+            );
+            try (Cursor pr = db.rawQuery("PRAGMA busy_timeout = 3000", null)) {
+                if (pr != null) pr.moveToFirst();
+            } catch (Throwable ignored) {}
+
+            if (hasTable(db, "remote_media")) {
+                try (Cursor tc = db.rawQuery(
+                        "SELECT COUNT(*) FROM remote_media WHERE state = 2 OR trash_timestamp > 0", null)) {
+                    if (tc != null && tc.moveToFirst()) cloudTrashCount = tc.getInt(0);
+                } catch (Throwable ignored) {}
+            }
+
+            Map<String, String> uriToDedup = new LinkedHashMap<>();
+            Map<String, String> pathToDedup = new LinkedHashMap<>();
+            if (hasTable(db, "local_media")) {
+                boolean hasUriCol = hasColumn(db, "local_media", "content_uri");
+                String pathCol = hasColumn(db, "local_media", "filepath") ? "filepath"
+                        : (hasColumn(db, "local_media", "file_path") ? "file_path"
+                        : (hasColumn(db, "local_media", "_data") ? "_data" : null));
+                String uriExpr = hasUriCol ? "content_uri" : "''";
+                String pathExpr = pathCol != null ? pathCol : "''";
+
+                if (pathCol != null) {
+                    try (Cursor lc = db.rawQuery(
+                            "SELECT dedup_key, " + uriExpr + ", " + pathExpr + " FROM local_media WHERE " + pathCol + " LIKE ?",
+                            new String[]{"%GooglePhotos_Export%"})) {
+                        if (lc != null) {
+                            while (lc.moveToNext()) {
+                                String dk = lc.getString(0);
+                                String cu = lc.getString(1);
+                                String fp = lc.getString(2);
+                                if (dk == null || dk.isEmpty()) continue;
+                                if (cu != null && !cu.isEmpty()) uriToDedup.put(cu, dk);
+                                if (fp != null && !fp.isEmpty()) pathToDedup.put(fp, dk);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+
+                if (hasUriCol) {
+                    List<String> missingUris = new ArrayList<>();
+                    for (LocalExportFile f : candidates) {
+                        String u = f.contentUri != null ? f.contentUri.toString() : "";
+                        if (!u.isEmpty() && !uriToDedup.containsKey(u)) missingUris.add(u);
+                    }
+                    for (int off = 0; off < missingUris.size(); off += 150) {
+                        int end = Math.min(missingUris.size(), off + 150);
+                        List<String> chunk = missingUris.subList(off, end);
+                        try (Cursor lc = db.rawQuery(
+                                "SELECT dedup_key, content_uri FROM local_media WHERE content_uri IN (" + buildPlaceholders(chunk.size()) + ")",
+                                chunk.toArray(new String[0]))) {
+                            if (lc != null) {
+                                while (lc.moveToNext()) {
+                                    String dk = lc.getString(0);
+                                    String cu = lc.getString(1);
+                                    if (dk != null && !dk.isEmpty() && cu != null) uriToDedup.put(cu, dk);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            }
+
+            Set<String> dedupKeys = new LinkedHashSet<>();
+            List<String> resolvedDks = new ArrayList<>(candidates.size());
+            for (LocalExportFile c : candidates) {
+                String u = c.contentUri != null ? c.contentUri.toString() : "";
+                String dk = uriToDedup.get(u);
+                if ((dk == null || dk.isEmpty()) && c.filePath != null && !c.filePath.isEmpty()) {
+                    dk = pathToDedup.get(c.filePath);
+                }
+                resolvedDks.add(dk);
+                if (dk != null && !dk.isEmpty()) dedupKeys.add(dk);
+            }
+
+            Map<String, long[]> remoteMeta = new LinkedHashMap<>(); // [active, trashed, width, height, size, quota]
+            if (!dedupKeys.isEmpty() && hasTable(db, "remote_media")) {
+                List<String> dkList = new ArrayList<>(dedupKeys);
+                String quotaCol = hasColumn(db, "remote_media", "quota_charged_bytes") ? "quota_charged_bytes" : "0";
+                String mediaKeyCol = hasColumn(db, "remote_media", "media_key") ? "media_key" : "''";
+                String trashCol = hasColumn(db, "remote_media", "trash_timestamp") ? "trash_timestamp" : "0";
+                for (int off = 0; off < dkList.size(); off += 150) {
+                    int end = Math.min(dkList.size(), off + 150);
+                    List<String> chunk = dkList.subList(off, end);
+                    try (Cursor rc = db.rawQuery(
+                            "SELECT dedup_key, state, " + mediaKeyCol + ", width, height, size_bytes, " + quotaCol + ", " + trashCol +
+                                    " FROM remote_media WHERE dedup_key IN (" + buildPlaceholders(chunk.size()) + ")",
+                            chunk.toArray(new String[0]))) {
+                        if (rc != null) {
+                            while (rc.moveToNext()) {
+                                String dk = rc.getString(0);
+                                int st = rc.getInt(1);
+                                String mk = rc.getString(2);
+                                int w = rc.getInt(3);
+                                int h = rc.getInt(4);
+                                long sz = rc.getLong(5);
+                                long qb = rc.getLong(6);
+                                long ts = rc.getLong(7);
+                                if (dk == null) continue;
+                                long[] cur = remoteMeta.get(dk);
+                                if (cur == null) {
+                                    cur = new long[6];
+                                    remoteMeta.put(dk, cur);
+                                }
+                                boolean hasServerKey = mk != null && !mk.isEmpty() && !mk.startsWith("local:");
+                                if (st == 2 || ts > 0L) {
+                                    cur[1] = 1L;
+                                } else if (st == 0 && hasServerKey) {
+                                    cur[0] = 1L;
+                                    cur[2] = Math.max(cur[2], w);
+                                    cur[3] = Math.max(cur[3], h);
+                                    cur[4] = Math.max(cur[4], sz);
+                                    cur[5] = Math.max(cur[5], qb);
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            Set<String> pendingUploads = new HashSet<>();
+            if (!dedupKeys.isEmpty() && hasTable(db, "backup_item_status")
+                    && hasColumn(db, "backup_item_status", "try_reupload_if_remote_exists")) {
+                List<String> dkList = new ArrayList<>(dedupKeys);
+                for (int off = 0; off < dkList.size(); off += 150) {
+                    int end = Math.min(dkList.size(), off + 150);
+                    List<String> chunk = dkList.subList(off, end);
+                    try (Cursor bc = db.rawQuery(
+                            "SELECT dedup_key FROM backup_item_status WHERE dedup_key IN (" + buildPlaceholders(chunk.size()) + ") AND try_reupload_if_remote_exists > 0",
+                            chunk.toArray(new String[0]))) {
+                        if (bc != null) {
+                            while (bc.moveToNext()) {
+                                String dk = bc.getString(0);
+                                if (dk != null) pendingUploads.add(dk);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            for (int i = 0; i < candidates.size(); i++) {
+                LocalExportFile c = candidates.get(i);
+                String dk = resolvedDks.get(i);
+                long[] rm = (dk != null) ? remoteMeta.get(dk) : null;
+                boolean hasActive = rm != null && rm[0] == 1L;
+                boolean hasTrash = rm != null && rm[1] == 1L;
+                int rw = rm != null ? (int) rm[2] : 0;
+                int rh = rm != null ? (int) rm[3] : 0;
+                long rsz = rm != null ? rm[4] : 0L;
+                long rqb = rm != null ? rm[5] : 0L;
+                boolean isPending = dk != null && pendingUploads.contains(dk);
+
+                ToolkitBatchPlanner.LocalCleanVerdict verdict = ToolkitBatchPlanner.evaluateLocalCleanCandidate(
+                        hasActive, hasTrash, isPending, rw, rh, rsz, rqb, allowQuotaConsuming);
+                LocalExportFile evaluated = new LocalExportFile(
+                        c.contentUri, c.filePath, c.displayName, c.sizeBytes, dk != null ? dk : "", verdict);
+                if (verdict == ToolkitBatchPlanner.LocalCleanVerdict.SAFE_TO_DELETE) {
+                    safe.add(evaluated);
+                    safeBytes += Math.max(0L, c.sizeBytes);
+                } else {
+                    blocked.add(evaluated);
+                    blockedBytes += Math.max(0L, c.sizeBytes);
+                }
+            }
+        } catch (Throwable t) {
+            Logger.printException(() -> "Safe Local Clean scan failed", t);
+            return new LocalCleanScanResult(safe, blocked, safeBytes, blockedBytes, cloudTrashCount,
+                    t.getMessage() != null ? t.getMessage() : "Scan failed");
+        } finally {
+            if (db != null) try { db.close(); } catch (Throwable ignored) {}
+        }
+        return new LocalCleanScanResult(safe, blocked, safeBytes, blockedBytes, cloudTrashCount, "");
+    }
+
+    private static List<LocalExportFile> queryExportFolderMediaStore(Context context) {
+        List<LocalExportFile> list = new ArrayList<>();
+        try {
+            ContentResolver cr = context.getContentResolver();
+            Uri filesUri = MediaStore.Files.getContentUri("external");
+            String[] proj = new String[]{
+                    MediaStore.Files.FileColumns._ID,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.SIZE,
+                    MediaStore.Files.FileColumns.DATA,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE
+            };
+            String sel;
+            String[] args;
+            if (Build.VERSION.SDK_INT >= 29) {
+                sel = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (1, 3) AND ("
+                        + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? OR "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE ?)";
+                args = new String[]{"Pictures/GooglePhotos_Export%", "%/Pictures/GooglePhotos_Export/%"};
+            } else {
+                sel = MediaStore.Files.FileColumns.MEDIA_TYPE + " IN (1, 3) AND "
+                        + MediaStore.Files.FileColumns.DATA + " LIKE ?";
+                args = new String[]{"%/Pictures/GooglePhotos_Export/%"};
+            }
+            try (Cursor c = cr.query(filesUri, proj, sel, args, MediaStore.Files.FileColumns._ID + " DESC")) {
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        long id = c.getLong(0);
+                        String name = c.getString(1);
+                        long sz = c.getLong(2);
+                        String path = c.getString(3);
+                        int mType = c.getInt(4);
+                        Uri base = (mType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+                                ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                                : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                        Uri itemUri = ContentUris.withAppendedId(base, id);
+                        list.add(new LocalExportFile(
+                                itemUri,
+                                path != null ? path : "",
+                                name != null ? name : ("file_" + id),
+                                Math.max(0L, sz),
+                                "",
+                                ToolkitBatchPlanner.LocalCleanVerdict.BLOCKED_NOT_BACKED_UP
+                        ));
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Logger.printException(() -> "queryExportFolderMediaStore failed", t);
+        }
+        return list;
+    }
+
+    public static ActionResult deleteLocalExportFiles(Context context, List<LocalExportFile> files) {
+        if (context == null || files == null || files.isEmpty()) {
+            return new ActionResult(true, 0, "No verified local export files to clean");
+        }
+        ContentResolver cr = context.getContentResolver();
+        int deleted = 0;
+        long freedBytes = 0L;
+        int skipped = 0;
+        for (LocalExportFile f : files) {
+            boolean removed = false;
+            try {
+                if (f.contentUri != null && cr.delete(f.contentUri, null, null) > 0) {
+                    removed = true;
+                }
+            } catch (Throwable ignored) {}
+            if (!removed && f.filePath != null && !f.filePath.isEmpty()) {
+                try {
+                    File disk = new File(f.filePath);
+                    if (disk.exists() && disk.delete()) {
+                        removed = true;
+                    }
+                } catch (Throwable ignored) {}
+            }
+            if (removed) {
+                deleted++;
+                freedBytes += Math.max(0L, f.sizeBytes);
+            } else {
+                skipped++;
+            }
+        }
+        String msg = "Cleaned " + deleted + " verified local file(s), freed " + formatBytes(freedBytes)
+                + (skipped > 0 ? " (" + skipped + " skipped due to storage permission)" : "");
+        return new ActionResult(deleted > 0 || skipped == 0, deleted, msg);
+    }
+
+    private static String buildPlaceholders(int count) {
+        StringBuilder ph = new StringBuilder(Math.max(1, count * 2));
+        for (int i = 0; i < count; i++) {
+            if (i > 0) ph.append(',');
+            ph.append('?');
+        }
+        return ph.toString();
     }
 
     public static String formatBytes(long bytes) {

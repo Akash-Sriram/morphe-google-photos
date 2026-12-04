@@ -24,12 +24,45 @@ private val diagnosticSharingPatch = resourcePatch {
         document("AndroidManifest.xml").use { doc ->
             val manifest = doc.getElementsByTagName("manifest").item(0) as Element
             val application = doc.getElementsByTagName("application").item(0) as Element
+
+            fun ensurePermission(permissionName: String) {
+                val existing = manifest.getElementsByTagName("uses-permission")
+                for (i in 0 until existing.length) {
+                    val el = existing.item(i) as? Element ?: continue
+                    if (el.getAttribute("android:name") == permissionName) return
+                }
+                manifest.appendChild(doc.createElement("uses-permission").apply {
+                    setAttribute("android:name", permissionName)
+                })
+            }
+
+            ensurePermission("android.permission.FOREGROUND_SERVICE")
+            ensurePermission("android.permission.FOREGROUND_SERVICE_DATA_SYNC")
+
             val provider = doc.createElement("provider")
             provider.setAttribute("android:name", "app.morphe.extension.shared.diagnostics.DiagnosticProvider")
             provider.setAttribute("android:authorities", manifest.getAttribute("package") + ".morphe.diagnostics")
             provider.setAttribute("android:exported", "false")
             provider.setAttribute("android:grantUriPermissions", "true")
             application.appendChild(provider)
+
+            val serviceClass = "app.morphe.extension.shared.patches.toolkit.ExportForegroundService"
+            val existingServices = application.getElementsByTagName("service")
+            var hasExportService = false
+            for (i in 0 until existingServices.length) {
+                val el = existingServices.item(i) as? Element ?: continue
+                if (el.getAttribute("android:name") == serviceClass) {
+                    hasExportService = true
+                    break
+                }
+            }
+            if (!hasExportService) {
+                val exportService = doc.createElement("service")
+                exportService.setAttribute("android:name", serviceClass)
+                exportService.setAttribute("android:exported", "false")
+                exportService.setAttribute("android:foregroundServiceType", "dataSync")
+                application.appendChild(exportService)
+            }
         }
     }
 }
