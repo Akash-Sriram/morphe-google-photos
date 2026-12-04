@@ -284,6 +284,21 @@ fun gmsCoreSupportPatch(
             GMS_CORE_VENDOR_GROUP_ID
         )
 
+        // GNP expects the original Google package inside AndroidFcmTarget even when the app is renamed.
+        GnpRegistrationTargetFingerprint.methodOrNull?.let { method ->
+            val mutableMethod = mutableClassDefBy(method.definingClass).findMutableMethodOf(method)
+            val pkgMatch = GnpRegistrationTargetFingerprint.instructionMatches[1]
+            val pkgRegister = (pkgMatch.instruction as OneRegisterInstruction).registerA
+            mutableMethod.replaceInstruction(
+                pkgMatch.index,
+                BuilderInstruction21c(
+                    Opcode.CONST_STRING,
+                    pkgRegister,
+                    ImmutableStringReference(fromPackageName),
+                ),
+            )
+        }
+
         // GNP requests made with an API key send the package name and the signature of the app.
         // The API key only accepts the original app, so registering for push notifications fails.
         // GNP formats the signature as upper case hex.
@@ -310,6 +325,36 @@ fun gmsCoreSupportPatch(
                     "const-string v$packageNameRegister, \"$fromPackageName\""
                 )
             }
+        }
+
+        // Firebase Installations HTTP calls also attach X-Android-Package and X-Android-Cert.
+        FirebaseInstallationsHeadersFingerprint.methodOrNull?.let { method ->
+            val mutableMethod = mutableClassDefBy(method.definingClass).findMutableMethodOf(method)
+            val matches = FirebaseInstallationsHeadersFingerprint.instructionMatches
+            val certCallMatch = matches[5]
+            val certRegisters = certCallMatch.instruction.registersUsed
+            val pkgMoveMatch = matches[2]
+            if (certRegisters.size < 3) return@let
+
+            val certRegister = certRegisters[2]
+            val pkgRegister = (pkgMoveMatch.instruction as OneRegisterInstruction).registerA
+            // Insert after the X-Android-Cert const-string branch target and before addRequestProperty.
+            mutableMethod.addInstruction(
+                certCallMatch.index,
+                BuilderInstruction21c(
+                    Opcode.CONST_STRING,
+                    certRegister,
+                    ImmutableStringReference(originalSignature),
+                ),
+            )
+            mutableMethod.replaceInstruction(
+                pkgMoveMatch.index,
+                BuilderInstruction21c(
+                    Opcode.CONST_STRING,
+                    pkgRegister,
+                    ImmutableStringReference(fromPackageName),
+                ),
+            )
         }
 
         executeBlock()

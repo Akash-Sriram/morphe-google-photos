@@ -5,10 +5,12 @@
 package app.morphe.patches.shared.misc.gms
 
 import app.morphe.patcher.Fingerprint
+import app.morphe.patcher.InstructionLocation.MatchAfterAnywhere
 import app.morphe.patcher.InstructionLocation.MatchAfterImmediately
 import app.morphe.patcher.InstructionLocation.MatchAfterWithin
 import app.morphe.patcher.methodCall
 import app.morphe.patcher.opcode
+import app.morphe.patcher.string
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 
@@ -85,4 +87,78 @@ private object GnpRequestHeadersClassFingerprint : Fingerprint(
 internal object GnpRequestHeadersFingerprint : Fingerprint(
     classFingerprint = GnpRequestHeadersClassFingerprint,
     filters = gnpAndroidHeadersFilters()
+)
+
+/**
+ * Builds the GNP AndroidFcmTarget registration payload (package name, Android ID,
+ * FCM registration token, and user serial number) sent to notifications-pa.googleapis.com.
+ */
+internal object GnpRegistrationTargetFingerprint : Fingerprint(
+    returnType = "L",
+    parameters = listOf("Z", "Z", "Ljava/lang/String;"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Landroid/content/Context;->getPackageName()Ljava/lang/String;",
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        // Sets the package name field inside AndroidFcmTarget.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/String;", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(3),
+        ),
+        // Sets the Android ID, FCM registration token, and user serial number.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("J", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(15),
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/String;", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(10),
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("J", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(25),
+        ),
+    )
+)
+
+/**
+ * Adds X-Android-Package and X-Android-Cert headers on Firebase Installations API requests
+ * used when obtaining the Firebase installation auth / FCM registration token.
+ */
+internal object FirebaseInstallationsHeadersFingerprint : Fingerprint(
+    returnType = "Ljava/net/HttpURLConnection;",
+    parameters = listOf("Ljava/net/URL;", "Ljava/lang/String;"),
+    strings = listOf(
+        "Firebase Installations Service is unavailable. Please try again later.",
+    ),
+    filters = listOf(
+        string("X-Android-Package"),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Landroid/content/Context;->getPackageName()Ljava/lang/String;",
+            location = MatchAfterImmediately(),
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Ljava/net/HttpURLConnection;->addRequestProperty(Ljava/lang/String;Ljava/lang/String;)V",
+            location = MatchAfterImmediately(),
+        ),
+        string("X-Android-Cert", location = MatchAfterAnywhere()),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Ljava/net/HttpURLConnection;->addRequestProperty(Ljava/lang/String;Ljava/lang/String;)V",
+            location = MatchAfterImmediately(),
+        ),
+    )
 )
