@@ -16,20 +16,15 @@
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
-| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 4 | `8.0.0.1011730683` (stable)<br><sub>+ 7 experimental (`8.1`–`8.3`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
+| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 4 | `8.2.1.1030301731` (stable)<br><sub>+ 2 experimental (`8.3`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
 <!-- PATCHES_END -->
 
 <details>
 <summary><b>🔍 View All Specific Target Versions</b></summary>
 
-* `8.0.0.1011730683` *(Recommended Stable Anchor)*
-* `8.1.0.1020990585` *(Experimental)*
-* `8.1.0.1023737660` *(Experimental)*
-* `8.2.0.1023899193` *(Experimental)*
-* `8.2.0.1026567706` *(Experimental)*
-* `8.2.1.1030128190` *(Experimental)*
-* `8.2.1.1030301731` *(Experimental)*
-* `8.3.0.1032258758` *(Experimental Latest)*
+* `8.2.1.1030301731` *(Recommended Stable)*
+* `8.3.0.1032258758` *(Experimental)*
+* `8.3.0.1034681970` *(Experimental Latest)*
 
 </details>
 
