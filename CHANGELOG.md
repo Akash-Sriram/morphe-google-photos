@@ -1,3 +1,9 @@
+## [1.20.0-dev.5](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.4...v1.20.0-dev.5) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Toolkit,Lint:** resolve Safe Offload resume, API 30, locale, and backup notification bugs; add full test & bug-finder suite ([8c51be0](https://github.com/Akash-Sriram/morphe-google-photos/commit/8c51be0d4a13a68bc6c5bcbdb73ce6e85772894a))
+
 ## [1.20.0-dev.4](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.3...v1.20.0-dev.4) (2026-12-05)
 
 ### 🐛 Bug Fixes
