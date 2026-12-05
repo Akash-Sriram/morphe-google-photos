@@ -30,7 +30,7 @@ db.executescript("""
 CREATE TABLE media (_id INTEGER PRIMARY KEY, dedup_key TEXT, canonical_media_key TEXT, is_hidden INT, has_local INT, in_camera_folder INT, is_deleted INT, is_archived INT, trash_timestamp INT, owner_package_name TEXT, upload_origin INT, is_recommended INT, date_header_utc_timestamp INT);
 CREATE TABLE local_media (dedup_key TEXT, bucket_id INT, folder_name TEXT, state INT, desired_state INT, trash_timestamp INT, in_camera_folder INT);
 CREATE TABLE remote_media (dedup_key TEXT, state INT);
-CREATE TABLE burst_media (dedup_key TEXT, bucket_id TEXT);
+CREATE TABLE burst_media (dedup_key TEXT, bucket_id TEXT, is_primary INT);
 
 INSERT INTO media VALUES
   (1, "cam_local", NULL, 0, 1, 1, 0, 0, 0, "com.android.camera", 0, 1, 1000),
@@ -62,7 +62,57 @@ assert keys(queries["SQL_CUSTOM_DL"]) == ["cam_local", "cam_cloud", "dl_local", 
 assert keys(queries["SQL_INCL_SCR"]) == ["cam_local", "cam_cloud", "scr_hidden_sysui", "scr_xiaomi_leak", "cloud_syncing"], keys(queries["SQL_INCL_SCR"])
 headers = db.execute(queries["SQL_NO_BURST"]).fetchall()
 assert headers == [(1000, 3)], headers
-print("Passed 5 SQLite end-to-end timeline assertions.")
+
+# Extend fixture with a newly created unbacked folder (is_hidden=1) and a backed-up local folder (#110)
+db.executescript("""
+INSERT INTO media VALUES
+  (9, "new_app_local", NULL, 1, 1, 0, 0, 0, 0, "com.example.newapp", 0, 1, 4000),
+  (10, "work_backed", "rk_work", 0, 1, 0, 0, 0, 0, "com.example.work", 0, 1, 4000);
+INSERT INTO local_media VALUES
+  ("new_app_local", 999111222, "NewApp", 0, 0, 0, 0),
+  ("work_backed", 777888999, "Work", 0, 0, 0, 0);
+INSERT INTO remote_media VALUES ("work_backed", 0);
+""")
+
+assert keys(queries["SQL_EXCL_ALL_NONE"]) == [
+    "cam_local", "cam_cloud", "scr_hidden_sysui", "scr_xiaomi_leak",
+    "dl_local", "cloud_syncing", "new_app_local", "work_backed"
+], keys(queries["SQL_EXCL_ALL_NONE"])
+
+assert keys(queries["SQL_EXCL_ALL_HIDE_CAM_WORK"]) == [
+    "cam_cloud", "scr_hidden_sysui", "scr_xiaomi_leak",
+    "dl_local", "cloud_syncing", "new_app_local"
+], keys(queries["SQL_EXCL_ALL_HIDE_CAM_WORK"])
+
+assert keys(queries["SQL_EXCL_ALL_HIDE_SCR"]) == [
+    "cam_local", "cam_cloud", "dl_local", "cloud_syncing",
+    "new_app_local", "work_backed"
+], keys(queries["SQL_EXCL_ALL_HIDE_SCR"])
+
+assert keys(queries["SQL_EXCL_STOCK_NONE"]) == [
+    "cam_local", "cam_cloud", "scr_hidden_sysui", "scr_xiaomi_leak",
+    "cloud_syncing", "work_backed"
+], keys(queries["SQL_EXCL_STOCK_NONE"])
+
+assert keys(queries["SQL_EXCL_STOCK_HIDE_CAM_SCR"]) == [
+    "cam_cloud", "cloud_syncing", "work_backed"
+], keys(queries["SQL_EXCL_STOCK_HIDE_CAM_SCR"])
+
+excl_headers = sorted(db.execute(queries["SQL_EXCL_NO_BURST"]).fetchall())
+assert excl_headers == [(1000, 2), (2000, 2), (3000, 1), (4000, 2)], excl_headers
+
+# Date-header cache rebuild queries (used by PhotosTimelineFilter.clearGridCache to prevent white wall on restart)
+rebuild_cam = db.execute(queries["SQL_REBUILD_SHOW_CAM"]).fetchall()
+assert rebuild_cam == [(1000, 3), (4000, 1)], rebuild_cam
+rebuild_cam_scr = db.execute(queries["SQL_REBUILD_SHOW_CAM_SCR"]).fetchall()
+assert rebuild_cam_scr == [(1000, 3), (2000, 2), (4000, 1)], rebuild_cam_scr
+rebuild_opt_a = db.execute(queries["SQL_REBUILD_EXCL_OPT_A"]).fetchall()
+assert rebuild_opt_a == [(1000, 2), (2000, 2), (3000, 1), (4000, 1)], rebuild_opt_a
+rebuild_opt_b = db.execute(queries["SQL_REBUILD_EXCL_OPT_B"]).fetchall()
+assert rebuild_opt_b == [(1000, 2), (4000, 1)], rebuild_opt_b
+rebuild_no_burst = db.execute(queries["SQL_REBUILD_NO_BURST"]).fetchall()
+assert rebuild_no_burst == [(1000, 3), (4000, 1)], rebuild_no_burst
+print("Passed 16 SQLite end-to-end timeline assertions.")
 '
 else
     java -cp "$test_classes" FixRegressionTest

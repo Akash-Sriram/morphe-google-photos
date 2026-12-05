@@ -117,6 +117,54 @@ public final class FixRegressionTest {
         check(rewrittenNoBurst.indexOf("media.is_deleted = 0 AND ((") > 0,
                 "Fallback top-level filter not injected after media.is_deleted = 0");
 
+        // 6. Exclude ("Hide selected folders") modes (#110)
+        // Folder-scoped queries must still remain exempt in both exclude sub-modes.
+        String sampleFolderSql = "SELECT * FROM media WHERE local_media.bucket_id IN (123)";
+        check(TimelineSqlRewriter.rewriteTimelineSqlQuery(sampleFolderSql, Set.of("123"), true, true).equals(sampleFolderSql),
+                "Folder query must stay exempt in exclude/auto-show mode");
+        check(TimelineSqlRewriter.rewriteTimelineSqlQuery(sampleFolderSql, Set.of("123"), true, false).equals(sampleFolderSql),
+                "Folder query must stay exempt in exclude/stock mode");
+
+        // Option B (stock defaults minus hidden) with no hidden folders returns SQL verbatim.
+        String exclStockNone = TimelineSqlRewriter.rewriteTimelineSqlQuery(v83Sql, Set.of(), true, false);
+        check(exclStockNone.equals(v83Sql),
+                "Exclude stock-defaults mode with empty hidden set must leave SQL untouched");
+
+        // Option A (true blocklist) bypasses is_hidden = 0 so newly created unbacked folders auto-show.
+        String exclAllNone = TimelineSqlRewriter.rewriteTimelineSqlQuery(v83Sql, Set.of(), true, true);
+        check(exclAllNone.contains("(media.is_hidden = 0 OR (media.dedup_key IN (SELECT dedup_key FROM local_media WHERE"),
+                "Exclude auto-show mode must bypass media.is_hidden = 0 for non-hidden local folders");
+
+        String exclAllHideCamWork = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                v83Sql, new HashSet<>(Arrays.asList(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "777888999")), true, true);
+        check(exclAllHideCamWork.contains("media.dedup_key NOT IN (SELECT dedup_key FROM local_media WHERE (bucket_id IN (")
+                && exclAllHideCamWork.contains("LOWER(COALESCE(folder_name, '')) = 'camera'"),
+                "Exclude auto-show mode hiding Camera+Work must emit NOT IN exclusion with Camera guard");
+
+        String exclAllHideScr = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                v83Sql, Set.of("1028075469"), true, true);
+        String exclStockHideCamScr = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                v83Sql, new HashSet<>(Arrays.asList(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469")), true, false);
+        check(!exclStockHideCamScr.contains("(media.is_hidden = 0 OR (media.dedup_key IN"),
+                "Exclude stock-defaults mode must NOT inject local_media bypass into media.is_hidden = 0");
+
+        // Stock query without the "Show content from other apps" (has_local=1) clause:
+        // verifies Option A auto-shows unbacked is_hidden=1 folders while Option B preserves stock visibility.
+        String stockStrictSql = "SELECT media.dedup_key FROM media LEFT JOIN burst_media USING (dedup_key) "
+                + "WHERE burst_media.bucket_id IS NULL "
+                + "AND (media.is_hidden = 0 OR (owner_package_name IN('com.android.systemui'))) "
+                + "AND NOT EXISTS (SELECT 1 FROM remote_media rm WHERE rm.dedup_key = media.dedup_key AND rm.state != 0) "
+                + "AND (media.trash_timestamp IS NULL OR media.trash_timestamp = 0) "
+                + "AND media.is_archived = 0 AND media.is_deleted = 0";
+        String exclStrictStockNone = TimelineSqlRewriter.rewriteTimelineSqlQuery(stockStrictSql, Set.of(), true, false);
+        String exclStrictStockHideCamScr = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                stockStrictSql, new HashSet<>(Arrays.asList(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469")), true, false);
+        String exclStrictAllHideCamWork = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                stockStrictSql, new HashSet<>(Arrays.asList(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "777888999")), true, true);
+
+        String exclNoBurstHideCam = TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                noBurstSql, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), true, true);
+
         // If invoked with --emit-sql, print the SQL scenarios for external SQLite execution
         if (args != null && args.length > 0 && "--emit-sql".equals(args[0])) {
             System.out.println("SQL_DEFAULT=" + rewrittenDefault);
@@ -126,6 +174,22 @@ public final class FixRegressionTest {
             System.out.println("SQL_INCL_SCR=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
                     v83Sql, new HashSet<>(Arrays.asList(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469"))));
             System.out.println("SQL_NO_BURST=" + rewrittenNoBurst);
+            System.out.println("SQL_EXCL_ALL_NONE=" + exclAllNone);
+            System.out.println("SQL_EXCL_ALL_HIDE_CAM_WORK=" + exclStrictAllHideCamWork);
+            System.out.println("SQL_EXCL_ALL_HIDE_SCR=" + exclAllHideScr);
+            System.out.println("SQL_EXCL_STOCK_NONE=" + exclStrictStockNone);
+            System.out.println("SQL_EXCL_STOCK_HIDE_CAM_SCR=" + exclStrictStockHideCamScr);
+            System.out.println("SQL_EXCL_NO_BURST=" + exclNoBurstHideCam);
+            System.out.println("SQL_REBUILD_SHOW_CAM=" + TimelineSqlRewriter.buildDateHeaderQuery(
+                    true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), false, true));
+            System.out.println("SQL_REBUILD_SHOW_CAM_SCR=" + TimelineSqlRewriter.buildDateHeaderQuery(
+                    true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469"), false, true));
+            System.out.println("SQL_REBUILD_EXCL_OPT_A=" + TimelineSqlRewriter.buildDateHeaderQuery(
+                    true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "777888999"), true, true));
+            System.out.println("SQL_REBUILD_EXCL_OPT_B=" + TimelineSqlRewriter.buildDateHeaderQuery(
+                    true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469"), true, false));
+            System.out.println("SQL_REBUILD_NO_BURST=" + TimelineSqlRewriter.buildDateHeaderQuery(
+                    false, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), false, true));
         }
     }
 
@@ -239,8 +303,10 @@ public final class FixRegressionTest {
                         && timelineFilter.contains("PRAGMA wal_checkpoint(TRUNCATE)")
                         && timelineFilter.contains(".commit()")
                         && timelineFilter.contains("\"all_photos\"")
-                        && timelineFilter.contains("Utils.restartApp(activity)"),
-                "PhotosTimelineFilter missing WAL-safe grid cache clear / restart (#106)");
+                        && timelineFilter.contains("Utils.restartApp(activity)")
+                        && timelineFilter.contains("TimelineSqlRewriter.buildDateHeaderQuery(")
+                        && timelineFilter.contains("SELECT DISTINCT slot_id FROM header_map"),
+                "PhotosTimelineFilter missing WAL-safe grid cache rebuild / restart (#106, #110)");
     }
 
     private static void testAuditHardeningInvariants(Path repoDir) throws IOException {

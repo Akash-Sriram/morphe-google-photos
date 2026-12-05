@@ -329,6 +329,7 @@ public final class MorpheSettingsScreen {
         // Track dynamic row subtitle TextViews
         final TextView[] tvBackupSubRef = new TextView[1];
         final TextView[] tvPhotosOnlySubRef = new TextView[1];
+        final TextView[] tvTimelineSubRef = new TextView[1];
         final TextView[] tvFloatingBarSubRef = new TextView[1];
         final TextView[] tvFlagsSubRef = new TextView[1];
 
@@ -367,10 +368,11 @@ public final class MorpheSettingsScreen {
         SettingRowView rowTimeline = createPreferenceRow(activity, density, theme,
                 "quantum_gm_ic_folder_vd_theme_24", MaterialVectorDrawable.TYPE_FOLDER,
                 "Customize timeline folders",
-                "Choose device folders shown on your main Photos timeline",
+                PhotosTimelineFilter.getModeSummary(),
                 theme.primary,
                 () -> PhotosTimelineFilter.showFolderPickerDialog(activity, theme));
-        addRowToSection(secMedia, rowTimeline, "timeline folders camera screenshots hide folders");
+        tvTimelineSubRef[0] = rowTimeline.subtitle;
+        addRowToSection(secMedia, rowTimeline, "timeline folders camera screenshots hide show exclude allowlist blocklist");
         sections.add(secMedia);
 
         // ─────────────────────────────────────────────────────────────────────
@@ -564,6 +566,9 @@ public final class MorpheSettingsScreen {
                 tvPhotosOnlySubRef[0].setText(PhotosOnlyBackupFilter.isEnabled()
                         ? "ON — Automatic backup skips videos"
                         : "OFF — Photos and videos back up normally");
+            }
+            if (tvTimelineSubRef[0] != null) {
+                tvTimelineSubRef[0].setText(PhotosTimelineFilter.getModeSummary());
             }
             if (tvFloatingBarSubRef[0] != null) {
                 tvFloatingBarSubRef[0].setText(FloatingTabBarHelper.getModeDisplayName(activity));

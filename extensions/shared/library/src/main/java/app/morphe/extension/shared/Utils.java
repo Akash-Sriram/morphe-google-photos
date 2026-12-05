@@ -365,7 +365,9 @@ public class Utils {
         // Ref: https://developer.android.com/about/versions/14/behavior-changes-14#safer-intents
         mainIntent.setPackage(packageName);
         context.startActivity(mainIntent);
-        System.exit(0);
+        // Kill immediately via SIGKILL before the main Looper can launch HomeActivity inside the old PID;
+        // otherwise ATMS sees the fresh HomeActivity die with no saved state and force-removes the task.
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     public static Resources getResources() {
