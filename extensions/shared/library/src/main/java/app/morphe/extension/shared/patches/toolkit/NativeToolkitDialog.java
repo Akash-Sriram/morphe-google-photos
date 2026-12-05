@@ -1,5 +1,6 @@
 package app.morphe.extension.shared.patches.toolkit;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.app.Dialog;
@@ -161,8 +162,13 @@ public class NativeToolkitDialog {
     public static void clearCache() {
         THUMB_CACHE.evictAll();
     }
-    private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault());
-    private static final SimpleDateFormat FILE_DATE_FORMAT = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault());
+    private static String formatDate(long timestampMs) {
+        return new SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()).format(new Date(timestampMs));
+    }
+
+    private static String formatFileTimestamp() {
+        return new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
+    }
 
     private static StorageScanner.AccountInfo currentAccount = null;
     private static StorageScanner.FilterCriteria currentCriteria = new StorageScanner.FilterCriteria();
@@ -4100,7 +4106,7 @@ public class NativeToolkitDialog {
             try {
                 File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
                 if (!dir.exists()) dir.mkdirs();
-                String name = "Google_Photos_Toolkit_" + FILE_DATE_FORMAT.format(new Date()) + ".csv";
+                String name = "Google_Photos_Toolkit_" + formatFileTimestamp() + ".csv";
                 File file = new File(dir, name);
                 try (java.io.BufferedWriter bw = new java.io.BufferedWriter(new java.io.OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8), 65536)) {
                     StorageScanner.exportToCsv(items, full, bw);
@@ -5352,7 +5358,7 @@ public class NativeToolkitDialog {
                 {"📐 Resolution", resStr},
                 {"📦 File Size", currentItem.getFormattedSize()},
                 {"☁️ Quota Impact", quotaStr},
-                {"📅 Date Captured", currentItem.captureTimestamp > 0 ? DATE_FORMAT.format(new Date(currentItem.captureTimestamp)) : "Unknown"},
+                {"📅 Date Captured", currentItem.captureTimestamp > 0 ? formatDate(currentItem.captureTimestamp) : "Unknown"},
                 {"🏷️ MIME Type", currentItem.mimeType != null && !currentItem.mimeType.isEmpty() ? currentItem.mimeType : "image/jpeg"},
                 {"📂 Media State", stateStr}
         };
@@ -6131,7 +6137,7 @@ public class NativeToolkitDialog {
                 textCol.addView(tvName);
 
                 String sub = item.getFormattedSize();
-                if (item.captureTimestamp > 0) sub += " • " + DATE_FORMAT.format(new Date(item.captureTimestamp));
+                if (item.captureTimestamp > 0) sub += " • " + formatDate(item.captureTimestamp);
                 if (item.clusterId > 0) {
                     sub += item.isDuplicate ? " • Duplicate #" + item.clusterId : " • Keep #" + item.clusterId;
                 }
@@ -7425,6 +7431,7 @@ public class NativeToolkitDialog {
         return createHeaderIconButton(activity, new MaterialVectorDrawable(MaterialVectorDrawable.TYPE_CLOSE, color), touchSizePx, (int) (touchSizePx * 0.5f));
     }
 
+    @SuppressLint("MissingPermission")
     private static void authenticateLockedFolderAccess(Activity activity, Runnable onSuccess, Runnable onCancelled) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             if (onCancelled != null) onCancelled.run();

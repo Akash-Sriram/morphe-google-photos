@@ -7,6 +7,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
 import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
 import app.morphe.patches.googlephotos.misc.features.MfyCreationMixinFingerprint
 import app.morphe.patches.googlephotos.misc.features.MfySectionDelegateFingerprint
@@ -20,6 +21,18 @@ import app.morphe.util.indexOfFirstStringInstructionOrThrow
 import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.immutable.ImmutableExceptionHandler
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
+import com.android.tools.smali.dexlib2.immutable.ImmutableMethodImplementation
+import com.android.tools.smali.dexlib2.immutable.ImmutableTryBlock
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction10x
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction11x
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21c
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21t
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction35c
+import com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction3rc
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableMethodReference
+import com.android.tools.smali.dexlib2.immutable.reference.ImmutableStringReference
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
@@ -162,6 +175,7 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
         }
 
         // 3. Make BackupNotificationManager safe from null-pointer crashes during sync scheduling
+        // while keeping backup notifications functional (guarded delegation instead of return-void).
         val backupNotificationClinit = BackupNotificationManagerFingerprint.methodOrNull
         if (backupNotificationClinit != null) {
             val classDef = mutableClassDefBy(backupNotificationClinit.definingClass)
@@ -172,8 +186,61 @@ internal val dcimAndBackupControlPatch = bytecodePatch {
                         it.getReference<StringReference>()?.string == "Account no longer available"
                     } == true
             }
-            if (scheduleMethod != null) {
-                classDef.findMutableMethodOf(scheduleMethod).addInstructions(0, "return-void")
+            if (scheduleMethod != null && scheduleMethod.implementation != null) {
+                val helperName = "morpheBackupNotifyUnchecked"
+                val paramType = scheduleMethod.parameterTypes.first()
+                val clonedHelper = scheduleMethod.cloneMutable(
+                    name = helperName,
+                    accessFlags = AccessFlags.PRIVATE.value or AccessFlags.FINAL.value,
+                )
+                val helperRef = ImmutableMethodReference(
+                    classDef.type,
+                    helperName,
+                    listOf(paramType),
+                    "V",
+                )
+                val logWRef = ImmutableMethodReference(
+                    "Landroid/util/Log;",
+                    "w",
+                    listOf("Ljava/lang/String;", "Ljava/lang/String;", "Ljava/lang/Throwable;"),
+                    "I",
+                )
+                val guardedImpl = ImmutableMethodImplementation(
+                    4,
+                    listOf(
+                        ImmutableInstruction21t(Opcode.IF_EQZ, 3, 5),
+                        ImmutableInstruction3rc(Opcode.INVOKE_DIRECT_RANGE, 2, 2, helperRef),
+                        ImmutableInstruction10x(Opcode.RETURN_VOID),
+                        ImmutableInstruction11x(Opcode.MOVE_EXCEPTION, 0),
+                        ImmutableInstruction21c(Opcode.CONST_STRING, 1, ImmutableStringReference("BackupNotificationMgr")),
+                        ImmutableInstruction21c(Opcode.CONST_STRING, 2, ImmutableStringReference("Guarded notification scheduling failure")),
+                        ImmutableInstruction35c(Opcode.INVOKE_STATIC, 3, 1, 2, 0, 0, 0, logWRef),
+                        ImmutableInstruction10x(Opcode.RETURN_VOID),
+                    ),
+                    listOf(
+                        ImmutableTryBlock(
+                            2,
+                            3,
+                            listOf(ImmutableExceptionHandler("Ljava/lang/Throwable;", 6)),
+                        ),
+                    ),
+                    emptyList(),
+                )
+                val guardedMethod = ImmutableMethod(
+                    scheduleMethod.definingClass,
+                    scheduleMethod.name,
+                    scheduleMethod.parameters,
+                    scheduleMethod.returnType,
+                    scheduleMethod.accessFlags,
+                    scheduleMethod.annotations,
+                    scheduleMethod.hiddenApiRestrictions,
+                    guardedImpl,
+                )
+                classDef.methods.apply {
+                    remove(scheduleMethod)
+                    add(clonedHelper)
+                    add(guardedMethod.toMutable())
+                }
                 Logger.getLogger("DCIMAndBackupControl").info(
                     "Bound BackupNotificationManager (${classDef.type}->${scheduleMethod.name})",
                 )

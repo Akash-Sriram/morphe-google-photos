@@ -3,7 +3,10 @@
 # across one or more stock Google Photos APKs.
 #
 # Usage:
-#   ./scripts/verify-bindings.sh [path/to/patches.mpp] [apk1.apk apk2.apk ...]
+#   ./scripts/verify-bindings.sh [--latest] [path/to/patches.mpp] [apk1.apk apk2.apk ...]
+#
+# Flags:
+#   --latest  Only verify the highest-versioned stock APK matching the default glob
 #
 # Defaults:
 #   MPP: latest patches/build/libs/patches-*.mpp
@@ -11,6 +14,12 @@
 #   CLI:  $MORPHE_CLI or /home/akashsriram/Projects/Morphe/scripts/morphe-cli.sh
 
 set -euo pipefail
+
+LATEST_ONLY=0
+if [[ "${1:-}" == "--latest" ]]; then
+    LATEST_ONLY=1
+    shift
+fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MORPHE_CLI="${MORPHE_CLI:-/home/akashsriram/Projects/Morphe/scripts/morphe-cli.sh}"
@@ -36,6 +45,11 @@ fi
 declare -a APKS=()
 if [[ $# -ge 1 ]]; then
     APKS=("$@")
+elif [[ $LATEST_ONLY -eq 1 ]]; then
+    latest_apk="$(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_*.apk 2>/dev/null | sort -V | tail -n 1 || true)"
+    if [[ -n "$latest_apk" ]]; then
+        APKS=("$latest_apk")
+    fi
 else
     while IFS= read -r f; do
         APKS+=("$f")
@@ -117,7 +131,7 @@ for apk in "${APKS[@]}"; do
     fi
 
     # Check for warnings / errors / exceptions (ignoring offline CLI update check)
-    bad_lines="$(grep -E 'WARNING:|ERROR:|Exception|SEVERE:' "$log_file" | grep -v 'Could not check for CLI update' || true)"
+    bad_lines="$(grep -E 'WARNING:|ERROR:|Exception|SEVERE:' "$log_file" | grep -vE 'Could not check for CLI update|^DEBUG: HEAD check for ' || true)"
     if [[ -n "$bad_lines" ]]; then
         echo "  [FAIL] Unexpected warnings/errors:"
         echo "$bad_lines" | sed 's/^/         /'

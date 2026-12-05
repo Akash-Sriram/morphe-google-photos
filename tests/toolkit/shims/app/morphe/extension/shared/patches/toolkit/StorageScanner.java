@@ -1,0 +1,112 @@
+package app.morphe.extension.shared.patches.toolkit;
+
+import android.content.Context;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+public class StorageScanner {
+    public static class AccountInfo {
+        public final int accountId;
+        public final String accountName;
+        public final String dbPath;
+        public final String gaiaId;
+
+        public AccountInfo(int accountId, String accountName, String dbPath, String gaiaId) {
+            this.accountId = accountId;
+            this.accountName = accountName;
+            this.dbPath = dbPath;
+            this.gaiaId = gaiaId != null ? gaiaId : "";
+        }
+
+        public AccountInfo(int accountId, String accountName, String dbPath) {
+            this(accountId, accountName, dbPath, "");
+        }
+    }
+
+    public static class MediaItem {
+        public final String dedupKey;
+        public final String mediaKey;
+        public final String filename;
+        public final long sizeBytes;
+        public final long quotaBytes;
+        public final long captureTimestamp;
+        public final String remoteUrl;
+        public final long trashTimestamp;
+        public final int width;
+        public final int height;
+        public final long duration;
+        public final boolean isArchived;
+        public final boolean isFavorite;
+        public final boolean isMicroVideo;
+        public final String mimeType;
+        public final double latitude;
+        public final double longitude;
+        public final String caption;
+
+        public MediaItem(String dedupKey, String mediaKey, String filename, long sizeBytes,
+                         long quotaBytes, long captureTimestamp, String remoteUrl,
+                         long trashTimestamp, int width, int height, long duration,
+                         boolean isArchived, boolean isFavorite, boolean isMicroVideo,
+                         String mimeType, double latitude, double longitude, String caption) {
+            this.dedupKey = dedupKey;
+            this.mediaKey = mediaKey;
+            this.filename = filename != null ? filename : "Unknown";
+            this.sizeBytes = sizeBytes;
+            this.quotaBytes = quotaBytes;
+            this.captureTimestamp = captureTimestamp;
+            this.remoteUrl = remoteUrl;
+            this.trashTimestamp = trashTimestamp;
+            this.width = width;
+            this.height = height;
+            this.duration = duration;
+            this.isArchived = isArchived;
+            this.isFavorite = isFavorite;
+            this.isMicroVideo = isMicroVideo;
+            this.mimeType = mimeType != null ? mimeType : "";
+            this.latitude = latitude;
+            this.longitude = longitude;
+            this.caption = caption != null ? caption : "";
+        }
+    }
+
+    public static class ActionResult {
+        public final boolean success;
+        public final int affectedCount;
+        public final String message;
+
+        public ActionResult(boolean success, int affectedCount, String message) {
+            this.success = success;
+            this.affectedCount = affectedCount;
+            this.message = message;
+        }
+    }
+
+    public static final Map<String, String> localPathOverrides = new ConcurrentHashMap<>();
+    public static final List<MediaItem> trashedItems = Collections.synchronizedList(new ArrayList<>());
+    public static volatile boolean failTrashAction = false;
+
+    public static void reset() {
+        localPathOverrides.clear();
+        trashedItems.clear();
+        failTrashAction = false;
+    }
+
+    public static String resolveLocalFilePath(AccountInfo account, String dedupKey) {
+        return dedupKey != null ? localPathOverrides.get(dedupKey) : null;
+    }
+
+    public static ActionResult executeDatabaseAction(Context context, AccountInfo account,
+                                                     String actionId, List<MediaItem> items, String param) {
+        if (failTrashAction) {
+            return new ActionResult(false, 0, "Simulated trash failure");
+        }
+        if ("toTrash".equals(actionId) && items != null) {
+            trashedItems.addAll(items);
+            return new ActionResult(true, items.size(), "OK");
+        }
+        return new ActionResult(false, 0, "Unsupported action: " + actionId);
+    }
+}

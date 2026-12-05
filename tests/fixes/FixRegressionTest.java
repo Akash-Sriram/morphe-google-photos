@@ -546,6 +546,77 @@ public final class FixRegressionTest {
                     "Unsupported file should return false from DedupBreaker.tag");
             check(Arrays.equals(Files.readAllBytes(unknown), rawUnknown),
                     "Unsupported file bytes must remain unmodified");
+
+            // 8. ISO-BMFF 64-bit largesize box (>4 GB) via sparse RandomAccessFile
+            Path largeMp4 = tmpDir.resolve("large_4gb.mp4");
+            long hugeMdatSize = (1L << 32) + 64L; // > 4 GiB
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(largeMp4.toFile(), "rw")) {
+                raf.write(new byte[]{0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'});
+                // 64-bit mdat box: size32=1, type='mdat', 64-bit largesize
+                raf.write(new byte[]{0, 0, 0, 1, 'm', 'd', 'a', 't'});
+                raf.writeLong(hugeMdatSize);
+                raf.setLength(12L + hugeMdatSize);
+            }
+            check(DedupBreaker.tag(largeMp4.toFile(), "morphe-reupload:huge64"),
+                    "DedupBreaker must support >4 GB ISO-BMFF 64-bit largesize boxes");
+            long taggedLargeLen = Files.size(largeMp4);
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(largeMp4.toFile(), "r")) {
+                raf.seek(12L + hugeMdatSize);
+                byte[] appended = new byte[8];
+                raf.readFully(appended);
+                check(taggedLargeLen > 12L + hugeMdatSize
+                                && appended[4] == 'f' && appended[5] == 'r' && appended[6] == 'e' && appended[7] == 'e',
+                        "Appended free box after >4 GB largesize box missing/misaligned");
+            }
+
+            // 9. Malformed ISO-BMFF boxes (size=0, negative largesize, truncated header) must not modify file
+            Path badMp4Zero = tmpDir.resolve("bad_zero.mp4");
+            byte[] badZeroBytes = new byte[]{
+                    0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm',
+                    0, 0, 0, 0, 'm', 'd', 'a', 't'
+            };
+            Files.write(badMp4Zero, badZeroBytes);
+            check(!DedupBreaker.tag(badMp4Zero.toFile(), "morphe-reupload:bad0")
+                            && Arrays.equals(Files.readAllBytes(badMp4Zero), badZeroBytes),
+                    "ISO-BMFF size=0 box must fail cleanly without modifying bytes");
+
+            Path badMp4Neg64 = tmpDir.resolve("bad_neg64.mp4");
+            byte[] badNegBytes = new byte[]{
+                    0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm',
+                    0, 0, 0, 1, 'm', 'd', 'a', 't',
+                    (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0, 0, 0, 32
+            };
+            Files.write(badMp4Neg64, badNegBytes);
+            check(!DedupBreaker.tag(badMp4Neg64.toFile(), "morphe-reupload:badneg")
+                            && Arrays.equals(Files.readAllBytes(badMp4Neg64), badNegBytes),
+                    "Negative 64-bit largesize box must fail cleanly");
+
+            // 10. IsoBmffTaggingStream split-chunk & byte-by-byte streaming checks
+            ByteArrayOutputStream sink = new ByteArrayOutputStream();
+            DedupBreaker.IsoBmffTaggingStream stream = new DedupBreaker.IsoBmffTaggingStream(sink);
+            byte[] streamedMedia = new byte[]{
+                    0, 0, 0, 12, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm',
+                    0, 0, 0, 1, 'f', 'r', 'e', 'e', 0, 0, 0, 0, 0, 0, 0, 20, 1, 2, 3, 4
+            };
+            // Write across misaligned 3-byte slices + 1-byte tail to stress header state machine
+            for (int pos = 0; pos < streamedMedia.length; ) {
+                int step = (pos == streamedMedia.length - 1) ? 1 : Math.min(3, streamedMedia.length - pos);
+                if (step == 1) stream.write(streamedMedia[pos] & 0xFF);
+                else stream.write(streamedMedia, pos, step);
+                pos += step;
+            }
+            check(stream.appendTagIfValid("morphe-reupload:stream1"),
+                    "IsoBmffTaggingStream failed to tag split-chunk ISO-BMFF + 64-bit box stream");
+            byte[] streamOut = sink.toByteArray();
+            check(streamOut.length > streamedMedia.length && streamOut[streamedMedia.length + 4] == 'f',
+                    "IsoBmffTaggingStream did not append trailing free box at expected offset");
+
+            ByteArrayOutputStream badSink = new ByteArrayOutputStream();
+            DedupBreaker.IsoBmffTaggingStream badStream = new DedupBreaker.IsoBmffTaggingStream(badSink);
+            badStream.write(badZeroBytes, 0, badZeroBytes.length);
+            check(!badStream.appendTagIfValid("morphe-reupload:badstream")
+                            && Arrays.equals(badSink.toByteArray(), badZeroBytes),
+                    "IsoBmffTaggingStream must reject size32==0 extending-to-EOF box");
         } finally {
             try (Stream<Path> walk = Files.walk(tmpDir)) {
                 walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
@@ -607,6 +678,24 @@ public final class FixRegressionTest {
                 "Chunked stream reaching clean EOF with unknown Content-Length must complete");
     }
 
+    private static void testBackupNotificationsConfig(Path repoDir) throws IOException {
+        String[] xmlPaths = {
+                "patches/src/main/resources/app/morphe/patches/googlephotos/phenotype/com.google.android.apps.photos.phenotype.xml",
+                "extensions/shared/library/src/main/assets/phenotype/com.google.android.apps.photos.phenotype.xml",
+        };
+        for (String rel : xmlPaths) {
+            String xml = Files.readString(repoDir.resolve(rel), StandardCharsets.UTF_8);
+            check(xml.contains("<boolean name=\"45365795\" value=\"true\" />"),
+                    rel + " must enable photos.upload.notif_only (45365795) for backup progress notifications");
+        }
+
+        String dcimPatch = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/misc/backup/DCIMAndBackupControlPatch.kt"),
+                StandardCharsets.UTF_8);
+        check(dcimPatch.contains("morpheBackupNotifyUnchecked") && dcimPatch.contains("ImmutableTryBlock"),
+                "BackupNotificationManager must guard scheduling safely instead of suppressing notifications with return-void");
+    }
+
     public static void main(String[] args) throws Exception {
         Path repoDir = Paths.get("").toAbsolutePath();
         testTimelineSqlRewriter(args);
@@ -616,6 +705,7 @@ public final class FixRegressionTest {
         testAuditHardeningInvariants(repoDir);
         testDedupBreakerContainers();
         testToolkitBatchPlanner();
+        testBackupNotificationsConfig(repoDir);
         System.out.println("Passed " + checks + " fix regression checks.");
     }
 }

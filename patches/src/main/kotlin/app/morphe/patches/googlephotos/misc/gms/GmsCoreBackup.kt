@@ -305,7 +305,7 @@ internal fun BytecodePatchContext.applyGmsCoreBackup() {
  * Returns low registers (`0..15`) that are provably dead across all normal and exception paths
  * starting at [startIndex] using backward control-flow liveness.
  */
-private fun findDeadLowRegistersAt(impl: MethodImplementation, startIndex: Int): List<Int> {
+internal fun findDeadLowRegistersAt(impl: MethodImplementation, startIndex: Int): List<Int> {
     val insns = impl.instructions.toList()
     if (startIndex !in insns.indices) return emptyList()
 

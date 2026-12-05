@@ -5,7 +5,7 @@ test_classes=$(mktemp -d "${TMPDIR:-/tmp}/morphe-fix-tests.XXXXXX")
 trap 'rm -rf "$test_classes"' EXIT HUP INT TERM
 
 source_dir="$repo_dir/extensions/shared/library/src/main/java/app/morphe/extension/shared"
-javac --release 17 -d "$test_classes" \
+javac --release 17 -Xlint:all,-serial -d "$test_classes" \
     "$source_dir/patches/TimelineSqlRewriter.java" \
     "$source_dir/patches/toolkit/DedupBreaker.java" \
     "$source_dir/patches/toolkit/ToolkitBatchPlanner.java" \

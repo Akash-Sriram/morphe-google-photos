@@ -1,5 +1,6 @@
 package app.morphe.extension.shared.patches.toolkit;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
@@ -276,7 +277,7 @@ public final class MediaExportEngine {
                         if (e.isLarge) largePending.add(e);
                         else smallPending.add(e);
                     } else if (e.status == ExportSessionLedger.ItemStatus.PUBLISHED
-                            && ledger.deleteFromCloudAfter && !e.isTrashed && !e.usedThumbFallback) {
+                            && ledger.deleteFromCloudAfter && !e.isTrashed && !e.usedThumbFallback && e.dedupTagged) {
                         unTrashedPublished.add(e);
                     }
                 }
@@ -991,6 +992,7 @@ public final class MediaExportEngine {
         }
     }
 
+    @SuppressLint("MissingPermission")
     public static boolean isNetworkConnected(Context context) {
         if (context == null) return true;
         try {
@@ -1012,6 +1014,7 @@ public final class MediaExportEngine {
         }
     }
 
+    @SuppressLint("MissingPermission")
     public static boolean isMeteredConnection(Context context) {
         if (context == null) return false;
         try {

@@ -3,6 +3,7 @@ package app.morphe.extension.shared.patches;
 import app.morphe.extension.shared.requests.TrustedGoogleMedia;
 
 import android.accounts.Account;
+import android.annotation.SuppressLint;
 import android.accounts.AccountManager;
 import android.accounts.AccountManagerFuture;
 import android.content.BroadcastReceiver;
@@ -203,6 +204,7 @@ public class LocalCreationDownloader {
         clearStorySavedRegistry(context);
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private static void ensureReceiverRegistered(Context context) {
         if (sReceiverRegistered || context == null) return;
         synchronized (LocalCreationDownloader.class) {

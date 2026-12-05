@@ -378,6 +378,7 @@ public class PhotosMapHelper {
         // No-op: Marker selection is natively managed by Google Photos.
     }
 
+    @SuppressLint("MissingPermission")
     public static android.location.Location getSafeLastKnownLocation(Context context) {
         if (context == null) context = Utils.getContext();
         if (context == null) return sLastLocation;
