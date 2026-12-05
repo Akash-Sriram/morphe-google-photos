@@ -1,3 +1,13 @@
+## [1.20.0-dev.4](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.3...v1.20.0-dev.4) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Gms:** spoof Chime/GNP protobuf application_id setters ([#107](https://github.com/Akash-Sriram/morphe-google-photos/issues/107)) ([a436e3c](https://github.com/Akash-Sriram/morphe-google-photos/commit/a436e3c7433d1348cdc707f39f35fcc73b0cc268))
+
+### ✨ New Features
+
+* **Google Photos - Timeline:** add Hide selected folders mode and instant grid cache rebuild ([#110](https://github.com/Akash-Sriram/morphe-google-photos/issues/110)) ([499627e](https://github.com/Akash-Sriram/morphe-google-photos/commit/499627efb41459c4ad8dda8112191651ddf3029b))
+
 ## [1.20.0-dev.3](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.2...v1.20.0-dev.3) (2026-12-04)
 
 ### 🐛 Bug Fixes
