@@ -218,6 +218,18 @@ public final class FixRegressionTest {
                 StandardCharsets.UTF_8);
         check(!sharedGms.contains("keepOfficialPackageNameOption"),
                 "Shared GmsCoreSupportPatch unexpectedly re-added keepOfficialPackageNameOption (#101)");
+        check(sharedGms.contains("spoofProtoApplicationIdSetter(")
+                        && sharedGms.contains("ChimeTargetBuilderFingerprint.methodOrNull")
+                        && sharedGms.contains("GnpRegistrationTargetFingerprint.methodOrNull"),
+                "Shared GmsCoreSupportPatch missing Chime/GNP protobuf application_id setter spoofing (#107)");
+
+        String sharedGmsFp = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/shared/misc/gms/Fingerprints.kt"),
+                StandardCharsets.UTF_8);
+        check(sharedGmsFp.contains("object ChimeTargetBuilderFingerprint")
+                        && sharedGmsFp.contains("object GnpRegistrationTargetFingerprint")
+                        && sharedGmsFp.contains("object FirebaseInstallationsHeadersFingerprint"),
+                "Shared GMS Fingerprints missing ChimeTargetBuilder / GnpRegistrationTarget / FirebaseInstallationsHeaders (#107)");
 
         String timelineFilter = Files.readString(
                 repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosTimelineFilter.java"),

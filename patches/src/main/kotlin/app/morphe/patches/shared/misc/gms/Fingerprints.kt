@@ -132,6 +132,56 @@ internal object GnpRegistrationTargetFingerprint : Fingerprint(
 )
 
 /**
+ * Builds the Chime Target / AndroidFcmTarget payload used by storeTarget, setUserPreference,
+ * removeTarget, and thread-fetch RPCs. Its defining class also hosts the TargetMetadata and
+ * DeliveryTarget builders whose application_id protobuf setters must be spoofed.
+ */
+internal object ChimeTargetBuilderFingerprint : Fingerprint(
+    returnType = "L",
+    parameters = listOf("L", "Z"),
+    filters = listOf(
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Landroid/content/Context;->getApplicationContext()Landroid/content/Context;",
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        methodCall(
+            opcode = Opcode.INVOKE_VIRTUAL,
+            smali = "Landroid/content/Context;->getPackageName()Ljava/lang/String;",
+            location = MatchAfterImmediately(),
+        ),
+        opcode(Opcode.MOVE_RESULT_OBJECT, location = MatchAfterImmediately()),
+        // Sets AndroidFcmTarget.application_id.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/String;", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(3),
+        ),
+        // Fetches FCM token and sets it on AndroidFcmTarget.
+        methodCall(
+            opcode = Opcode.INVOKE_INTERFACE,
+            parameters = listOf(),
+            returnType = "Ljava/lang/String;",
+            location = MatchAfterWithin(5),
+        ),
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("Ljava/lang/String;", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(3),
+        ),
+        // Sets user serial number / Android ID.
+        methodCall(
+            opcode = Opcode.INVOKE_STATIC,
+            parameters = listOf("J", "L"),
+            returnType = "V",
+            location = MatchAfterWithin(10),
+        ),
+    )
+)
+
+/**
  * Adds X-Android-Package and X-Android-Cert headers on Firebase Installations API requests
  * used when obtaining the Firebase installation auth / FCM registration token.
  */

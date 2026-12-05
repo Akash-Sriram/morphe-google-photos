@@ -30,12 +30,14 @@ import app.morphe.patcher.util.registersUsed
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.getReference
 import app.morphe.util.returnEarly
+import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21c
 import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction31c
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction21c
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction31c
+import com.android.tools.smali.dexlib2.iface.reference.FieldReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -284,7 +286,49 @@ fun gmsCoreSupportPatch(
             GMS_CORE_VENDOR_GROUP_ID
         )
 
-        // GNP expects the original Google package inside AndroidFcmTarget even when the app is renamed.
+        val patchedProtoSetters = mutableSetOf<String>()
+
+        fun spoofProtoApplicationIdSetter(setterRef: MethodReference) {
+            val key = "${setterRef.definingClass}->${setterRef.name}(${setterRef.parameterTypes.joinToString("")})${setterRef.returnType}"
+            if (!patchedProtoSetters.add(key)) return
+
+            val defClass = classDefByOrNull(setterRef.definingClass) ?: return
+            val targetMethod = defClass.methods.firstOrNull {
+                it.name == setterRef.name &&
+                    it.returnType == setterRef.returnType &&
+                    it.parameterTypes == setterRef.parameterTypes
+            } ?: return
+            val impl = targetMethod.implementation ?: return
+            val insns = impl.instructions.toList()
+            // Guard: only patch concise protobuf DSL setters that assign a String field.
+            if (insns.size !in 5..15) return
+            val writesStringField = insns.any { ins ->
+                ins.opcode == Opcode.IPUT_OBJECT &&
+                    ((ins as? ReferenceInstruction)?.reference as? FieldReference)?.type == "Ljava/lang/String;"
+            }
+            if (!writesStringField) return
+
+            val isStatic = (targetMethod.accessFlags and AccessFlags.STATIC.value) != 0
+            val paramSlots = (if (isStatic) 0 else 1) + targetMethod.parameterTypes.sumOf { p ->
+                if (p == "J" || p == "D") 2 else 1
+            }
+            // Static DSL setter: (Ljava/lang/String; Lbuilder;)V -> p0 = registerCount - paramSlots.
+            // Instance DSL setter: (this, Ljava/lang/String;)V -> p1 = registerCount - paramSlots + 1.
+            val stringParamReg = if (isStatic) impl.registerCount - paramSlots else impl.registerCount - paramSlots + 1
+            if (stringParamReg !in 0..255) return
+
+            mutableClassDefBy(defClass).findMutableMethodOf(targetMethod).addInstruction(
+                0,
+                BuilderInstruction21c(
+                    Opcode.CONST_STRING,
+                    stringParamReg,
+                    ImmutableStringReference(fromPackageName),
+                ),
+            )
+        }
+
+        // GNP & Chime expect the original Google package inside AndroidFcmTarget, TargetMetadata,
+        // and DeliveryTarget protos even when the app is renamed.
         GnpRegistrationTargetFingerprint.methodOrNull?.let { method ->
             val mutableMethod = mutableClassDefBy(method.definingClass).findMutableMethodOf(method)
             val pkgMatch = GnpRegistrationTargetFingerprint.instructionMatches[1]
@@ -297,6 +341,55 @@ fun gmsCoreSupportPatch(
                     ImmutableStringReference(fromPackageName),
                 ),
             )
+            // Patch the AndroidFcmTarget.application_id DSL setter directly so every caller
+            // (both GNP multiloginupdate and Chime storeTarget/fetchThreads) gets the original package.
+            val setterRef = (GnpRegistrationTargetFingerprint.instructionMatches[2].instruction as? ReferenceInstruction)
+                ?.reference as? MethodReference
+            if (setterRef != null) {
+                spoofProtoApplicationIdSetter(setterRef)
+            }
+        }
+
+        ChimeTargetBuilderFingerprint.methodOrNull?.let { builderMethod ->
+            val fcmSetterRef = (ChimeTargetBuilderFingerprint.instructionMatches[4].instruction as? ReferenceInstruction)
+                ?.reference as? MethodReference
+            if (fcmSetterRef != null) {
+                spoofProtoApplicationIdSetter(fcmSetterRef)
+            }
+
+            // Inspect only this Chime target-builder class to discover TargetMetadata and
+            // DeliveryTarget application_id DSL setters (covers storeTarget, fetchThreads, and logs).
+            val builderClass = classDefByOrNull(builderMethod.definingClass)
+            builderClass?.methods?.forEach { m ->
+                val insns = m.implementation?.instructions?.toList() ?: return@forEach
+                for (i in 0 until insns.size - 2) {
+                    val mr = (insns[i] as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                    if (mr.definingClass != "Landroid/content/Context;" || mr.name != "getPackageName") continue
+                    val moveIns = insns[i + 1]
+                    if (moveIns.opcode != Opcode.MOVE_RESULT_OBJECT || moveIns !is OneRegisterInstruction) continue
+                    val pkgReg = moveIns.registerA
+
+                    for (j in i + 2 until minOf(i + 5, insns.size)) {
+                        val callIns = insns[j]
+                        val callRef = (callIns as? ReferenceInstruction)?.reference as? MethodReference ?: continue
+                        if (callRef.returnType != "V") continue
+                        val matchesStaticSetter = callIns.opcode == Opcode.INVOKE_STATIC &&
+                            callRef.parameterTypes.size == 2 &&
+                            callRef.parameterTypes[0] == "Ljava/lang/String;" &&
+                            callIns is FiveRegisterInstruction &&
+                            callIns.registerC == pkgReg
+                        val matchesInstanceSetter = callIns.opcode == Opcode.INVOKE_VIRTUAL &&
+                            callRef.parameterTypes.size == 1 &&
+                            callRef.parameterTypes[0] == "Ljava/lang/String;" &&
+                            callIns is FiveRegisterInstruction &&
+                            callIns.registerD == pkgReg
+                        if (matchesStaticSetter || matchesInstanceSetter) {
+                            spoofProtoApplicationIdSetter(callRef)
+                            break
+                        }
+                    }
+                }
+            }
         }
 
         // GNP requests made with an API key send the package name and the signature of the app.
