@@ -140,9 +140,6 @@ public class GmsCoreSupportPatch {
 
             if (isAndroidAutomotive(context) || isGooglePhotos(context)) {
                 Logger.printDebug(() -> "Skipping battery optimization check (Automotive or Google Photos)");
-                if (isGooglePhotos(context)) {
-                    PhotosMapHelper.checkMicroGLocationPermission(context);
-                }
             } else if (batteryOptimizationsEnabled(context)) {
                 Logger.printInfo(() -> "GmsCore is not whitelisted from battery optimizations");
 
@@ -249,22 +246,6 @@ public class GmsCoreSupportPatch {
     // ─────────────────────────────────────────────────────────────────────────
     // Map & Location Delegation Stubs (Delegating to PhotosMapHelper)
     // ─────────────────────────────────────────────────────────────────────────
-
-    public static boolean isMicroGLocationGranted(Context context) {
-        return PhotosMapHelper.isMicroGLocationGranted(context);
-    }
-
-    public static boolean isMicroGLocationPromptIgnored(Context context) {
-        return PhotosMapHelper.isMicroGLocationPromptIgnored(context);
-    }
-
-    public static void setMicroGLocationPromptIgnored(Context context, boolean ignored) {
-        PhotosMapHelper.setMicroGLocationPromptIgnored(context, ignored);
-    }
-
-    public static void checkMicroGLocationPermission(Activity context) {
-        PhotosMapHelper.checkMicroGLocationPermission(context);
-    }
 
     public static boolean isMapStyleAvailable(Context context) {
         return PhotosMapHelper.isMapStyleAvailable(context);

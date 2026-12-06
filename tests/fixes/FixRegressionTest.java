@@ -804,6 +804,22 @@ public final class FixRegressionTest {
                 "BackupNotificationManager must guard scheduling safely instead of suppressing notifications with return-void");
     }
 
+    private static void testMapNoMicroGLocationNag(Path repoDir) throws IOException {
+        String gmsSupport = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/GmsCoreSupportPatch.java"),
+                StandardCharsets.UTF_8);
+        check(!gmsSupport.contains("checkMicroGLocationPermission") && !gmsSupport.contains("isMicroGLocationGranted"),
+                "GmsCoreSupportPatch must not prompt or gate on MicroG Location permission");
+
+        String mapHelper = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/map/PhotosMapHelper.java"),
+                StandardCharsets.UTF_8);
+        check(!mapHelper.contains("MicroG Location Permission")
+                        && !mapHelper.contains("isMicroGLocationGranted")
+                        && mapHelper.contains("isMapStyleAvailable(ctx)"),
+                "PhotosMapHelper must guard missing Mapbox style assets without requiring MicroG Location permission");
+    }
+
     private static void testAssetResourceParity(Path repoDir) throws Exception {
         String[] sharedFiles = {
                 "phenotype/com.google.android.apps.photos.phenotype.xml",
@@ -837,6 +853,7 @@ public final class FixRegressionTest {
         testDedupBreakerContainers();
         testToolkitBatchPlanner();
         testBackupNotificationsConfig(repoDir);
+        testMapNoMicroGLocationNag(repoDir);
         testAssetResourceParity(repoDir);
         System.out.println("Passed " + checks + " fix regression checks.");
     }
