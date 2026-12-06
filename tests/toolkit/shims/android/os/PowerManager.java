@@ -7,7 +7,9 @@ public final class PowerManager {
     public static final int THERMAL_STATUS_SEVERE = 3;
     public static final int THERMAL_STATUS_CRITICAL = 4;
 
+    public volatile int mockThermalStatus = THERMAL_STATUS_NONE;
+
     public int getCurrentThermalStatus() {
-        return THERMAL_STATUS_NONE;
+        return mockThermalStatus;
     }
 }

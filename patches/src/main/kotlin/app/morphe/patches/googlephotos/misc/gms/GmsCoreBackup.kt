@@ -319,7 +319,8 @@ internal fun findDeadLowRegistersAt(impl: MethodImplementation, startIndex: Int)
         pc += insns[i].codeUnits
     }
 
-    val succs = Array(n) { ArrayList<Int>(2) }
+    val normalSuccs = Array(n) { ArrayList<Int>(2) }
+    val exceptSuccs = Array(n) { ArrayList<Int>(2) }
     val usesMask = IntArray(n)
     val defsMask = IntArray(n)
 
@@ -336,21 +337,23 @@ internal fun findDeadLowRegistersAt(impl: MethodImplementation, startIndex: Int)
                 op == Opcode.RETURN_WIDE || op == Opcode.RETURN_OBJECT ||
                 op == Opcode.THROW || op == Opcode.GOTO || op == Opcode.GOTO_16 || op == Opcode.GOTO_32
             if (!isTerminator && i + 1 < n) {
-                succs[i].add(i + 1)
+                normalSuccs[i].add(i + 1)
             }
             if (op == Opcode.PACKED_SWITCH || op == Opcode.SPARSE_SWITCH) {
                 val payloadIdx = offsetToIdx[insnOffset[i] + (ins as OffsetInstruction).codeOffset]
                 val payload = payloadIdx?.let { insns[it] as? SwitchPayload }
                 payload?.switchElements?.forEach { elem ->
-                    offsetToIdx[insnOffset[i] + elem.offset]?.let { succs[i].add(it) }
+                    offsetToIdx[insnOffset[i] + elem.offset]?.let { normalSuccs[i].add(it) }
                 }
             } else if (ins is OffsetInstruction) {
-                offsetToIdx[insnOffset[i] + ins.codeOffset]?.let { succs[i].add(it) }
+                offsetToIdx[insnOffset[i] + ins.codeOffset]?.let { normalSuccs[i].add(it) }
             }
             for (tb in impl.tryBlocks) {
                 if (insnOffset[i] in tb.startCodeAddress until (tb.startCodeAddress + tb.codeUnitCount)) {
                     for (eh in tb.exceptionHandlers) {
-                        offsetToIdx[eh.handlerCodeAddress]?.let { succs[i].add(it) }
+                        // A throwing instruction aborts before writing its destination register,
+                        // so catch-handler liveness flows across the pre-instruction state.
+                        offsetToIdx[eh.handlerCodeAddress]?.let { exceptSuccs[i].add(it) }
                     }
                 }
             }
@@ -386,11 +389,15 @@ internal fun findDeadLowRegistersAt(impl: MethodImplementation, startIndex: Int)
     while (changed) {
         changed = false
         for (i in n - 1 downTo 0) {
-            var outMask = 0
-            for (s in succs[i]) {
-                outMask = outMask or liveIn[s]
+            var normalOut = 0
+            for (s in normalSuccs[i]) {
+                normalOut = normalOut or liveIn[s]
             }
-            val inMask = usesMask[i] or (outMask and defsMask[i].inv())
+            var exceptOut = 0
+            for (s in exceptSuccs[i]) {
+                exceptOut = exceptOut or liveIn[s]
+            }
+            val inMask = usesMask[i] or exceptOut or (normalOut and defsMask[i].inv())
             if (inMask != liveIn[i]) {
                 liveIn[i] = inMask
                 changed = true

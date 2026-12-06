@@ -2,6 +2,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
+import android.os.Build;
 import android.os.Environment;
 import android.os.StatFs;
 import app.morphe.extension.shared.patches.LocalCreationDownloader;
@@ -15,6 +16,7 @@ import app.morphe.extension.shared.patches.toolkit.NativeToolkitDialog;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.AccountInfo;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.MediaItem;
+import app.morphe.extension.shared.requests.MediaExport;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -344,7 +346,7 @@ public final class ExportEngineTest {
                         new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
                 );
             }
-            // Fail commit on initial attempt + all 3 retries by re-arming via listener or single-shot failNextCommit test
+            // Single transient commit failure should recover via retry
             cr.failNextCommit = true;
             SessionSnapshot snap5 = engine.executeBlocking();
             check(snap5.state == SessionState.COMPLETED && snap5.doneCount == 1,
@@ -354,6 +356,25 @@ public final class ExportEngineTest {
                 if ("COMMIT_FAIL.jpg".equals(pe.displayName) && pe.deleted) sawDeletedOrphan = true;
             }
             check(sawDeletedOrphan, "Failed MediaStore publish attempt must delete its orphaned IS_PENDING row");
+
+            // Permanent commit failure across all retries must fail safely without trashing
+            StorageScanner.reset();
+            ROUTES.clear();
+            MediaItem permCommitFail = remoteItem("dk_permfail", "PERM_FAIL.jpg", 32_768L, 32_768L, "image/jpeg");
+            engine.prepareNewSession(acc, Collections.singletonList(permCommitFail), true);
+            for (int i = 0; i < 4; i++) {
+                enqueueRoute("dk_permfail", (url, auth, range) ->
+                        new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
+                );
+            }
+            cr.failCommitCount = 10;
+            try {
+                SessionSnapshot snap5b = engine.executeBlocking();
+                check(snap5b.failedCount == 1 && snap5b.doneCount == 0 && StorageScanner.trashedItems.isEmpty(),
+                        "Permanent commit failure across retries must mark FAILED and never trash");
+            } finally {
+                cr.failCommitCount = 0;
+            }
 
             // ------------------------------------------------------------------
             // Scenario 6: Oversized stale .part (> expectedBytes) must wipe & re-download cleanly
@@ -406,6 +427,156 @@ public final class ExportEngineTest {
                         "Zero-quota non-Safe-Offload export should recover via thumbnail fallback");
             } finally {
                 NativeToolkitDialog.mockThumb = null;
+            }
+
+            // ------------------------------------------------------------------
+            // Scenario 8: 416 complete-on-server, 403 refresh, and non-206 full restart
+            // ------------------------------------------------------------------
+            StorageScanner.reset();
+            LocalCreationDownloader.reset();
+            ROUTES.clear();
+            MediaItem done416Item = remoteItem("dk_416done", "DONE416.jpg", 32_768L, 0L, "image/jpeg");
+            MediaItem auth403Item = remoteItem("dk_403", "AUTH403.jpg", 32_768L, 0L, "image/jpeg");
+            MediaItem no206Item = remoteItem("dk_no206", "NO206.jpg", 32_768L, 0L, "image/jpeg");
+            engine.prepareNewSession(acc, Arrays.asList(done416Item, auth403Item, no206Item), false);
+
+            Entry e416Done = engine.getLedger().getAllEntriesCopy().get(0);
+            try (FileOutputStream fos = new FileOutputStream(engine.getLedger().getStageFile(e416Done))) {
+                fos.write(freeJpeg);
+            }
+            e416Done.bytesDownloaded = freeJpeg.length;
+            enqueueRoute("dk_416done", (url, auth, range) ->
+                    new MockHttpConnection(416, new byte[0], 0, "bytes */" + freeJpeg.length)
+            );
+
+            enqueueRoute("dk_403", (url, auth, range) ->
+                    new MockHttpConnection(403, new byte[0], 0, null)
+            );
+            enqueueRoute("dk_403", (url, auth, range) -> {
+                check("Bearer token-2".equals(auth), "Expected refreshed token-2 after 403");
+                return new MockHttpConnection(200, freeJpeg, freeJpeg.length, null);
+            });
+
+            Entry eNo206 = engine.getLedger().getAllEntriesCopy().get(2);
+            try (FileOutputStream fos = new FileOutputStream(engine.getLedger().getStageFile(eNo206))) {
+                fos.write(freeJpeg, 0, 1024);
+            }
+            eNo206.bytesDownloaded = 1024L;
+            enqueueRoute("dk_no206", (url, auth, range) ->
+                    new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
+            );
+
+            SessionSnapshot snap8 = engine.executeBlocking();
+            check(snap8.state == SessionState.COMPLETED && snap8.doneCount == 3 && snap8.failedCount == 0,
+                    "Scenario 8 (416 complete + 403 refresh + non-206 restart) failed: done=" + snap8.doneCount + " fail=" + snap8.failedCount);
+            check(LocalCreationDownloader.invalidateCalls.get() == 1,
+                    "Expected 1 auth token invalidation on 403");
+
+            // ------------------------------------------------------------------
+            // Scenario 9: SAFE_OFFLOAD_BATCH_SIZE=50 chunking & failTrashAction safety
+            // ------------------------------------------------------------------
+            StorageScanner.reset();
+            ROUTES.clear();
+            List<MediaItem> batch55 = new ArrayList<>();
+            for (int i = 0; i < 55; i++) {
+                String dk = "dk_batch_" + i;
+                batch55.add(remoteItem(dk, "BATCH_" + i + ".jpg", 32_768L, 32_768L, "image/jpeg"));
+                enqueueRoute(dk, (url, auth, range) ->
+                        new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
+                );
+            }
+            engine.prepareNewSession(acc, batch55, true);
+            SessionSnapshot snap9 = engine.executeBlocking();
+            check(snap9.state == SessionState.COMPLETED && snap9.doneCount == 55,
+                    "Scenario 9 (55-item batch) failed: done=" + snap9.doneCount);
+            check(StorageScanner.trashedItems.size() == 55,
+                    "Expected 55 trashed items across batches, got " + StorageScanner.trashedItems.size());
+            check(StorageScanner.trashedBatches.size() >= 2,
+                    "Expected SAFE_OFFLOAD_BATCH_SIZE=50 to split 55 items into >=2 trash batches");
+            for (List<MediaItem> b : StorageScanner.trashedBatches) {
+                check(b.size() <= 50, "Trash batch exceeded SAFE_OFFLOAD_BATCH_SIZE=50: " + b.size());
+            }
+
+            // failTrashAction = true must keep items published (not crash) and allow retry on resume
+            StorageScanner.reset();
+            ROUTES.clear();
+            StorageScanner.failTrashAction = true;
+            MediaItem trashFailItem = remoteItem("dk_trashfail", "TRASH_FAIL.jpg", 32_768L, 32_768L, "image/jpeg");
+            enqueueRoute("dk_trashfail", (url, auth, range) ->
+                    new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
+            );
+            engine.prepareNewSession(acc, Collections.singletonList(trashFailItem), true);
+            SessionSnapshot snap9b = engine.executeBlocking();
+            check(snap9b.state == SessionState.COMPLETED && snap9b.doneCount == 1,
+                    "Export must still complete when trash batch fails");
+            check(!engine.getLedger().getAllEntriesCopy().get(0).isTrashed,
+                    "Entry must remain isTrashed=false when trash batch failed");
+
+            // ------------------------------------------------------------------
+            // Scenario 10: pauseSession() + prepareResumeSession() & cancelSession()
+            // ------------------------------------------------------------------
+            StorageScanner.reset();
+            ROUTES.clear();
+            MediaItem pauseItem = remoteItem("dk_pause", "PAUSE.jpg", 32_768L, 0L, "image/jpeg");
+            enqueueRoute("dk_pause", (url, auth, range) -> {
+                engine.pauseSession("User paused");
+                return new MockHttpConnection(200, freeJpeg, freeJpeg.length, null);
+            });
+            engine.prepareNewSession(acc, Collections.singletonList(pauseItem), false);
+            SessionSnapshot snap10 = engine.executeBlocking();
+            check(snap10.state == SessionState.PAUSED,
+                    "pauseSession() mid-run must result in PAUSED state, got " + snap10.state);
+            enqueueRoute("dk_pause", (url, auth, range) ->
+                    new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
+            );
+            engine.prepareResumeSession();
+            SessionSnapshot snap10Resumed = engine.executeBlocking();
+            check(snap10Resumed.state == SessionState.COMPLETED && snap10Resumed.doneCount == 1,
+                    "Resumed paused session must complete cleanly");
+
+            ROUTES.clear();
+            MediaItem cancelItem = remoteItem("dk_cancel", "CANCEL.jpg", 32_768L, 0L, "image/jpeg");
+            enqueueRoute("dk_cancel", (url, auth, range) -> {
+                engine.cancelSession();
+                return new MockHttpConnection(200, freeJpeg, freeJpeg.length, null);
+            });
+            engine.prepareNewSession(acc, Collections.singletonList(cancelItem), false);
+            SessionSnapshot snap10Cancel = engine.executeBlocking();
+            check(snap10Cancel.state == SessionState.CANCELLED,
+                    "cancelSession() mid-run must result in CANCELLED state, got " + snap10Cancel.state);
+
+            // ------------------------------------------------------------------
+            // Scenario 11: MediaExport pre-API-29 (< Q) collision naming & Os.open EEXIST
+            // ------------------------------------------------------------------
+            int prevSdk = Build.VERSION.SDK_INT;
+            Build.VERSION.SDK_INT = 28;
+            try {
+                File picturesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES);
+                picturesDir.mkdirs();
+                File exportDir = new File(picturesDir, "GooglePhotos_Export");
+                String p1 = MediaExport.publishStream(ctx, "DUP.jpg", "image/jpeg",
+                        out -> out.write(freeJpeg));
+                String p2 = MediaExport.publishStream(ctx, "DUP.jpg", "image/jpeg",
+                        out -> out.write(freeJpeg));
+                check(p1.endsWith("DUP.jpg") && p2.endsWith("1_DUP.jpg"),
+                        "Pre-API-29 collision naming failed: " + p1 + " vs " + p2);
+                check(new File(p1).length() == freeJpeg.length && new File(p2).length() == freeJpeg.length,
+                        "Pre-API-29 exported byte sizes mismatch");
+                check(new File(p1).getCanonicalFile().getParentFile().equals(exportDir.getCanonicalFile()),
+                        "Pre-API-29 path confinement check failed");
+
+                android.system.Os.mockForceEexist = true;
+                boolean threwExhausted = false;
+                try {
+                    MediaExport.publishStream(ctx, "FAIL.jpg", "image/jpeg", out -> out.write(freeJpeg));
+                } catch (IOException expected) {
+                    threwExhausted = expected.getMessage() != null && expected.getMessage().contains("EXPORT_NAME_EXHAUSTED");
+                } finally {
+                    android.system.Os.mockForceEexist = false;
+                }
+                check(threwExhausted, "Pre-API-29 EEXIST loop must throw EXPORT_NAME_EXHAUSTED");
+            } finally {
+                Build.VERSION.SDK_INT = prevSdk;
             }
 
             engine.clearSession();

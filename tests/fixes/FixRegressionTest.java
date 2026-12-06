@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -165,6 +166,53 @@ public final class FixRegressionTest {
         String exclNoBurstHideCam = TimelineSqlRewriter.rewriteTimelineSqlQuery(
                 noBurstSql, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), true, true);
 
+        // 7. Additional TimelineSqlRewriter edge cases: no-space local_media.in_camera_folder=1,
+        //    +is_hidden = 0, NOT\nIN, null buckets fallback, sanitizeBuckets whitespace, isFolderQuery markers
+        String noSpaceSql = v83Sql + " AND local_media.in_camera_folder=1 AND +media.is_hidden = 0";
+        String noSpaceCustom = TimelineSqlRewriter.rewriteTimelineSqlQuery(noSpaceSql, Set.of(" 540528482 ", ""));
+        check(noSpaceCustom.contains("local_media.bucket_id IN (540528482)"),
+                "No-space local_media.in_camera_folder=1 with custom bucket was not rewritten");
+        check(noSpaceCustom.contains("(+media.is_hidden = 0 OR"),
+                "+media.is_hidden = 0 bypass missing");
+
+        String newlineNotInSql = v83Sql.replace("NOT IN('com.blocked')", "NOT\nIN('com.blocked')");
+        String rewrittenNewlineNotIn = TimelineSqlRewriter.rewriteTimelineSqlQuery(newlineNotInSql, cameraOnly);
+        check(rewrittenNewlineNotIn.contains("media.owner_package_name NOT\nIN('com.blocked')")
+                        && !rewrittenNewlineNotIn.contains("0=1 AND media.owner_package_name NOT\nIN"),
+                "NOT\\nIN must not be rewritten as 0=1 AND");
+
+        check(TimelineSqlRewriter.rewriteTimelineSqlQuery(v83Sql, null).contains(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID),
+                "Null buckets in include mode must default to Camera bucket");
+
+        // Non-numeric / SQL-injection bucket strings must be rejected by sanitizeBuckets
+        Set<String> injectedBuckets = new HashSet<>(Arrays.asList("123); DROP TABLE media;--", "abc", "-1739773001"));
+        String sanitizedSql = TimelineSqlRewriter.rewriteTimelineSqlQuery(v83Sql, injectedBuckets, true, true);
+        check(!sanitizedSql.contains("DROP TABLE") && !sanitizedSql.contains("abc")
+                        && sanitizedSql.contains(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID),
+                "Non-integer bucket IDs must be stripped before SQL interpolation");
+
+        for (String extraFolderSql : new String[]{
+                "SELECT * FROM media WHERE local_media.bucket_id=123",
+                "SELECT * FROM media WHERE bucket_id IN (1, 2)",
+                "SELECT * FROM media WHERE +local_in_camera_folder=1",
+                "SELECT * FROM media WHERE media_store_id=99",
+                "SELECT * FROM media WHERE local_media_store_id = 42",
+                "SELECT * FROM media WHERE media._id = 7",
+                "SELECT * FROM media WHERE local_media.state = 0",
+                "SELECT * FROM media WHERE dedup_key IN (SELECT original_fingerprint FROM edits WHERE status=3)"
+        }) {
+            check(TimelineSqlRewriter.isFolderQuery(extraFolderSql),
+                    "Expected isFolderQuery=true for: " + extraFolderSql);
+        }
+
+        // mainGridLikeSql WITH real local_media join for SQLite execution
+        String mainGridJoinSql = "SELECT media.dedup_key FROM media LEFT JOIN burst_media USING (dedup_key) "
+                + "LEFT JOIN local_media ON (media.dedup_key = local_media.dedup_key) "
+                + "WHERE burst_media.bucket_id IS NULL AND (media.is_hidden = 0) "
+                + "AND (media.trash_timestamp IS NULL OR media.trash_timestamp = 0) "
+                + "AND media.is_archived = 0 AND media.is_deleted = 0 "
+                + "AND (burst_media.is_primary != 0 OR burst_media.is_primary IS NULL)";
+
         // If invoked with --emit-sql, print the SQL scenarios for external SQLite execution
         if (args != null && args.length > 0 && "--emit-sql".equals(args[0])) {
             System.out.println("SQL_DEFAULT=" + rewrittenDefault);
@@ -180,6 +228,16 @@ public final class FixRegressionTest {
             System.out.println("SQL_EXCL_STOCK_NONE=" + exclStrictStockNone);
             System.out.println("SQL_EXCL_STOCK_HIDE_CAM_SCR=" + exclStrictStockHideCamScr);
             System.out.println("SQL_EXCL_NO_BURST=" + exclNoBurstHideCam);
+            System.out.println("SQL_MAIN_GRID_CAM=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                    mainGridJoinSql + " AND ((media.canonical_media_key IS NOT NULL) OR local_media.in_camera_folder = 1)", cameraOnly));
+            System.out.println("SQL_MAIN_GRID_HIDE_CAM=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                    mainGridJoinSql + " AND ((media.canonical_media_key IS NOT NULL) OR local_media.in_camera_folder = 1)", Set.of()));
+            System.out.println("SQL_MAIN_GRID_CUSTOM_DL=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                    mainGridJoinSql + " AND ((media.canonical_media_key IS NOT NULL) OR local_media.in_camera_folder = 1)", customOnly));
+            System.out.println("SQL_MAIN_GRID_NO_LM=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                    mainGridJoinSql, cameraOnly));
+            System.out.println("SQL_MAIN_GRID_EXCL_HIDE_CAM=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(
+                    mainGridJoinSql, cameraOnly, true, true));
             System.out.println("SQL_REBUILD_SHOW_CAM=" + TimelineSqlRewriter.buildDateHeaderQuery(
                     true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), false, true));
             System.out.println("SQL_REBUILD_SHOW_CAM_SCR=" + TimelineSqlRewriter.buildDateHeaderQuery(
@@ -196,10 +254,10 @@ public final class FixRegressionTest {
     private static void testNoBareTrailingSmaliLabels(Path repoDir) throws IOException {
         Path kotlinRoot = repoDir.resolve("patches/src/main/kotlin");
         Pattern blockPattern = Pattern.compile(
-                "\\.(addInstructions|replaceInstructions)\\s*\\([^)]*?\"\"\"(.*?)\"\"\"\\s*(?:\\.trimIndent\\(\\)\\s*)?(?:,\\s*)?\\)",
+                "(?:^|\\W)(addInstructionsWithLabels|addInstructionsAtControlFlowLabel|addInstructions|replaceInstructions|addInstruction)\\s*\\([^;{}]*?\"\"\"(.*?)\"\"\"\\s*(?:\\.(?:trimIndent|trimMargin)\\(\\)\\s*)?(?:,\\s*(?:ExternalLabel[^)]*\\))?)?\\s*\\)",
                 Pattern.DOTALL
         );
-        Pattern listLabelPattern = Pattern.compile("add\\(\"(:[A-Za-z0-9_]+)\"\\)\\s*\\n\\s*}");
+        Pattern listLabelPattern = Pattern.compile("add\\(\"(:[A-Za-z0-9_$-]+)\"\\)\\s*(?://[^\\n]*)?\\n\\s*}");
 
         List<Path> files = new ArrayList<>();
         try (Stream<Path> walk = Files.walk(kotlinRoot)) {
@@ -269,13 +327,21 @@ public final class FixRegressionTest {
         check(dialog.contains("\"Action Failed\"") && dialog.contains("createM3MessageDialog("),
                 "NativeToolkitDialog missing themed M3 dialog for long action failures (#99)");
 
-        String customBranding = Files.readString(
-                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/branding/CustomBrandingPatch.kt"),
+        String photosGms = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/misc/gms/GmsCoreSupportPatch.kt"),
                 StandardCharsets.UTF_8);
-        check(customBranding.contains("key = \"package-name\"")
-                && customBranding.contains("com.google.android.apps.photos")
-                && customBranding.contains("app.morphe.android.apps.photos.clone"),
-                "CustomBrandingPatch missing package-name options (#101)");
+        check(photosGms.contains("key = \"package-name\"")
+                && photosGms.contains("PHOTOS_PACKAGE_NAME")
+                && photosGms.contains("MORPHE_PHOTOS_PACKAGE_NAME"),
+                "Google Photos GmsCoreSupportPatch missing package-name options (#101)");
+
+        String sessionLogMgr = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/diagnostics/SessionLogManager.java"),
+                StandardCharsets.UTF_8);
+        check(sessionLogMgr.contains("ApplicationExitInfo")
+                && sessionLogMgr.contains("readRecentCrashExcerpt(")
+                && sessionLogMgr.contains("Previous Session Crash / Exit Info"),
+                "SessionLogManager missing crash excerpt / ApplicationExitInfo attachment (#112)");
 
         String sharedGms = Files.readString(
                 repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/shared/misc/gms/GmsCoreSupportPatch.kt"),
@@ -445,19 +511,61 @@ public final class FixRegressionTest {
                         && !modelSeeder.contains("🤖")
                         && modelSeeder.contains("PREF_KEY_AUTO_DOWNLOAD_MODELS")
                         && modelSeeder.contains("isAutoDownloadEnabled(")
+                        && modelSeeder.contains("isBypassAutoDownload(")
                         && modelSeeder.contains("setAutoDownloadEnabled(")
                         && modelSeeder.contains("deleteCachedModels(")
                         && modelSeeder.contains("\"Auto-download AI models\"")
                         && modelSeeder.contains("\"Delete Cached\""),
                 "PhotosModelSeeder missing unified OLED/Light Theme, legacy cleanup, auto-download toggle, or delete cached models action");
 
-        String flagMgr = Files.readString(
-                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhenotypeFlagManager.java"),
+        check(uiPrimitives.contains("0xFF0C0F10")
+                        && uiPrimitives.contains("0xFF161B1D")
+                        && uiPrimitives.contains("0xFFA7B3B0"),
+                "MorpheUiPrimitives Theme missing OLED high-contrast dark surface/secondary text tokens");
+
+        String[] unbundledHelpers = {
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhenotypeFlagManager.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/DeviceSpoofHelper.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/ToolkitBindings.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/LocalCreationDownloader.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosOnlyBackupFilter.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosTimelineFilter.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosModelSeeder.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/StoryFontResolver.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/FloatingTabBarHelper.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/GmsCoreSupportPatch.java",
+        };
+        for (String rel : unbundledHelpers) {
+            String src = Files.readString(repoDir.resolve(rel), StandardCharsets.UTF_8);
+            check(src.contains("public static boolean isPatchIncluded()")
+                            && src.contains("return false;"),
+                    rel + " must expose public static boolean isPatchIncluded() defaulting to false");
+        }
+        String localCreation = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/LocalCreationDownloader.java"),
                 StandardCharsets.UTF_8);
-        check(flagMgr.contains("0xFF0C0F10")
-                        && flagMgr.contains("0xFF161B1D")
-                        && flagMgr.contains("0xFFA7B3B0"),
-                "PhenotypeFlagManager Theme missing OLED high-contrast dark surface/secondary text tokens");
+        check(localCreation.contains("public static boolean isDcimControlIncluded()"),
+                "LocalCreationDownloader must expose isDcimControlIncluded()");
+
+        String seedData = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhenotypeSeedData.java"),
+                StandardCharsets.UTF_8);
+        check(seedData.contains("PhenotypeFlagManager.isPatchIncluded()")
+                        && seedData.contains("PhenotypeFlagManager.shouldApplyCuratedPresets()"),
+                "PhenotypeSeedData must gate curated presets on PhenotypeFlagManager.isPatchIncluded() && shouldApplyCuratedPresets()");
+
+        String photosOnlySrc = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/PhotosOnlyBackupFilter.java"),
+                StandardCharsets.UTF_8);
+        check(photosOnlySrc.contains("public static boolean getDefaultEnabled()"),
+                "PhotosOnlyBackupFilter must expose getDefaultEnabled()");
+
+        String utilsSrc = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/Utils.java"),
+                StandardCharsets.UTF_8);
+        check(utilsSrc.contains("PhenotypeFlagManager.isPatchIncluded()")
+                        && utilsSrc.contains("GmsCoreSupportPatch.isPatchIncluded()"),
+                "Utils phenotype seeding must gate on PhenotypeFlagManager or GmsCoreSupportPatch");
     }
 
     private static void testDedupBreakerContainers() throws IOException {
@@ -696,6 +804,29 @@ public final class FixRegressionTest {
                 "BackupNotificationManager must guard scheduling safely instead of suppressing notifications with return-void");
     }
 
+    private static void testAssetResourceParity(Path repoDir) throws Exception {
+        String[] sharedFiles = {
+                "phenotype/com.google.android.apps.photos.phenotype.xml",
+                "phenotype/phenotype_account_file.xml",
+                "fonts/Google_Sans_Text-Bold.ttf",
+                "fonts/Google_Sans_Text-Medium.ttf",
+                "fonts/Google_Sans_Text-Regular.ttf",
+        };
+        Path resBase = repoDir.resolve("patches/src/main/resources/app/morphe/patches/googlephotos");
+        Path assetBase = repoDir.resolve("extensions/shared/library/src/main/assets");
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        for (String rel : sharedFiles) {
+            Path resFile = resBase.resolve(rel);
+            Path assetFile = assetBase.resolve(rel);
+            check(Files.isRegularFile(resFile) && Files.isRegularFile(assetFile),
+                    "Missing duplicated resource/asset pair: " + rel);
+            byte[] h1 = sha256.digest(Files.readAllBytes(resFile));
+            byte[] h2 = sha256.digest(Files.readAllBytes(assetFile));
+            check(Arrays.equals(h1, h2),
+                    "Drift detected between patches/resources and extensions/assets for " + rel);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path repoDir = Paths.get("").toAbsolutePath();
         testTimelineSqlRewriter(args);
@@ -706,6 +837,7 @@ public final class FixRegressionTest {
         testDedupBreakerContainers();
         testToolkitBatchPlanner();
         testBackupNotificationsConfig(repoDir);
+        testAssetResourceParity(repoDir);
         System.out.println("Passed " + checks + " fix regression checks.");
     }
 }

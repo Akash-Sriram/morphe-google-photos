@@ -7,6 +7,7 @@ import app.morphe.extension.shared.Logger;
 import java.util.Locale;
 
 public final class FloatingTabBarHelper {
+    public static boolean isPatchIncluded() { return false; }
     public static final String PREF_BAR_MODE = "morphe_floating_bar_mode";
 
     public static final String MODE_STOCK = "stock";

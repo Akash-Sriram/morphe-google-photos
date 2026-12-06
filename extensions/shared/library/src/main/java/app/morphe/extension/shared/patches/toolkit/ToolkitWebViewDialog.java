@@ -33,7 +33,7 @@ import java.nio.charset.StandardCharsets;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.requests.TrustedGoogleMedia;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
 
 public class ToolkitWebViewDialog {
     // Accounts login URL with continue redirect directly to photos.google.com
@@ -283,11 +283,32 @@ public class ToolkitWebViewDialog {
         });
 
         webView.setWebViewClient(new WebViewClient() {
+            private boolean isTrustedSubframeUrl(String url) {
+                if (url == null || "about:blank".equalsIgnoreCase(url)) return true;
+                try {
+                    java.net.URI u = new java.net.URI(url);
+                    if (!"https".equalsIgnoreCase(u.getScheme()) || u.getHost() == null || u.getRawUserInfo() != null) {
+                        return false;
+                    }
+                    String h = u.getHost().toLowerCase(java.util.Locale.ROOT);
+                    return h.equals("photos.google.com")
+                            || h.equals("accounts.google.com")
+                            || h.equals("google.com") || h.endsWith(".google.com")
+                            || h.equals("googleusercontent.com") || h.endsWith(".googleusercontent.com")
+                            || h.equals("gstatic.com") || h.endsWith(".gstatic.com");
+                } catch (Exception e) {
+                    return false;
+                }
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (request != null && request.getUrl() != null) {
                     String url = request.getUrl().toString();
-                    if (request.isForMainFrame() && !TrustedGoogleMedia.isHost(url, "photos.google.com")
+                    if (!request.isForMainFrame()) {
+                        return !isTrustedSubframeUrl(url);
+                    }
+                    if (!TrustedGoogleMedia.isHost(url, "photos.google.com")
                             && !TrustedGoogleMedia.isHost(url, "accounts.google.com")) {
                         if ("https".equalsIgnoreCase(request.getUrl().getScheme())) {
                             try { activity.startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, request.getUrl())); }

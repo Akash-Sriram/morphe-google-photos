@@ -42,8 +42,8 @@ import app.morphe.extension.shared.patches.DeviceSpoofHelper;
 import app.morphe.extension.shared.patches.FloatingTabBarHelper;
 import app.morphe.extension.shared.patches.LocalCreationDownloader;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 import app.morphe.extension.shared.patches.PhotosModelSeeder;
 import app.morphe.extension.shared.patches.PhotosOnlyBackupFilter;
 import app.morphe.extension.shared.patches.PhotosTimelineFilter;
@@ -53,6 +53,7 @@ import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger;
 import app.morphe.extension.shared.patches.toolkit.MediaExportEngine;
 import app.morphe.extension.shared.patches.toolkit.NativeToolkitDialog;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner;
+import app.morphe.extension.shared.patches.toolkit.ToolkitBindings;
 
 /**
  * Full-screen OLED/Light Material 3 Hub for Morphe Google Photos.
@@ -151,11 +152,16 @@ public final class MorpheSettingsScreen {
         topBar.addView(titleCol);
         headerChrome.addView(topBar);
 
+        final boolean toolkitIncluded = ToolkitBindings.isPatchIncluded();
+
         final FrameLayout hubSlot = new FrameLayout(activity);
         LinearLayout.LayoutParams hubSlotLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hubSlotLp.setMargins(sidePad, (int) (2 * density), sidePad, (int) (10 * density));
         hubSlot.setLayoutParams(hubSlotLp);
+        if (!toolkitIncluded) {
+            hubSlot.setVisibility(View.GONE);
+        }
         headerChrome.addView(hubSlot);
 
         View topDivider = new View(activity);
@@ -311,6 +317,9 @@ public final class MorpheSettingsScreen {
 
         heroCard.addView(metricsGrid);
         hubTopSection.addView(heroCard);
+        if (!toolkitIncluded) {
+            hubTopSection.setVisibility(View.GONE);
+        }
         content.addView(hubTopSection);
 
         Runnable openToolkit = () -> {
@@ -336,97 +345,118 @@ public final class MorpheSettingsScreen {
         // ─────────────────────────────────────────────────────────────────────
         // Section A: Media, Backup & Timeline
         // ─────────────────────────────────────────────────────────────────────
-        SectionHolder secMedia = addSection(content, activity, density, theme, "Media & Backup");
+        boolean hasBackupSpoof = DeviceSpoofHelper.isPatchIncluded();
+        boolean hasPhotosOnly = PhotosOnlyBackupFilter.isPatchIncluded();
+        boolean hasTimelineFilter = PhotosTimelineFilter.isPatchIncluded();
+        if (hasBackupSpoof || hasPhotosOnly || hasTimelineFilter) {
+            SectionHolder secMedia = addSection(content, activity, density, theme, "Media & Backup");
 
-        SettingRowView rowBackup = createPreferenceRow(activity, density, theme,
-                "quantum_gm_ic_backup_vd_theme_24", MaterialVectorDrawable.TYPE_CLOUD,
-                "Backup Storage Profile",
-                DeviceSpoofHelper.getProfileDisplayName(),
-                theme.primary,
-                () -> showBackupProfileDialog(activity, refreshStateRef[0], theme));
-        tvBackupSubRef[0] = rowBackup.subtitle;
-        addRowToSection(secMedia, rowBackup, "backup spoof pixel unlimited storage profile");
+            if (hasBackupSpoof) {
+                SettingRowView rowBackup = createPreferenceRow(activity, density, theme,
+                        "quantum_gm_ic_backup_vd_theme_24", MaterialVectorDrawable.TYPE_CLOUD,
+                        "Backup Storage Profile",
+                        DeviceSpoofHelper.getProfileDisplayName(),
+                        theme.primary,
+                        () -> showBackupProfileDialog(activity, refreshStateRef[0], theme));
+                tvBackupSubRef[0] = rowBackup.subtitle;
+                addRowToSection(secMedia, rowBackup, "backup spoof pixel unlimited storage profile");
+            }
 
-        SettingRowView rowPhotosOnly = createSwitchRow(activity, density, theme,
-                "quantum_gm_ic_image_vd_theme_24", MaterialVectorDrawable.TYPE_PHOTO,
-                "Upload photos only",
-                PhotosOnlyBackupFilter.isEnabled()
-                        ? "ON — Automatic backup skips videos"
-                        : "OFF — Photos and videos back up normally",
-                PhotosOnlyBackupFilter.isEnabled(),
-                (buttonView, isChecked) -> {
-                    PhotosOnlyBackupFilter.setEnabled(activity, isChecked);
-                    if (refreshStateRef[0] != null) refreshStateRef[0].run();
-                    Toast.makeText(activity, isChecked
-                                    ? "Upload photos only: ON"
-                                    : "Upload photos only: OFF",
-                            Toast.LENGTH_SHORT).show();
-                });
-        tvPhotosOnlySubRef[0] = rowPhotosOnly.subtitle;
-        addRowToSection(secMedia, rowPhotosOnly, "upload photos only skip video backup filter");
+            if (hasPhotosOnly) {
+                SettingRowView rowPhotosOnly = createSwitchRow(activity, density, theme,
+                        "quantum_gm_ic_image_vd_theme_24", MaterialVectorDrawable.TYPE_PHOTO,
+                        "Upload photos only",
+                        PhotosOnlyBackupFilter.isEnabled()
+                                ? "ON — Automatic backup skips videos"
+                                : "OFF — Photos and videos back up normally",
+                        PhotosOnlyBackupFilter.isEnabled(),
+                        (buttonView, isChecked) -> {
+                            PhotosOnlyBackupFilter.setEnabled(activity, isChecked);
+                            if (refreshStateRef[0] != null) refreshStateRef[0].run();
+                            Toast.makeText(activity, isChecked
+                                            ? "Upload photos only: ON"
+                                            : "Upload photos only: OFF",
+                                    Toast.LENGTH_SHORT).show();
+                        });
+                tvPhotosOnlySubRef[0] = rowPhotosOnly.subtitle;
+                addRowToSection(secMedia, rowPhotosOnly, "upload photos only skip video backup filter");
+            }
 
-        SettingRowView rowTimeline = createPreferenceRow(activity, density, theme,
-                "quantum_gm_ic_folder_vd_theme_24", MaterialVectorDrawable.TYPE_FOLDER,
-                "Customize timeline folders",
-                PhotosTimelineFilter.getModeSummary(),
-                theme.primary,
-                () -> PhotosTimelineFilter.showFolderPickerDialog(activity, theme));
-        tvTimelineSubRef[0] = rowTimeline.subtitle;
-        addRowToSection(secMedia, rowTimeline, "timeline folders camera screenshots hide show exclude allowlist blocklist");
-        sections.add(secMedia);
+            if (hasTimelineFilter) {
+                SettingRowView rowTimeline = createPreferenceRow(activity, density, theme,
+                        "quantum_gm_ic_folder_vd_theme_24", MaterialVectorDrawable.TYPE_FOLDER,
+                        "Customize timeline folders",
+                        PhotosTimelineFilter.getModeSummary(),
+                        theme.primary,
+                        () -> PhotosTimelineFilter.showFolderPickerDialog(activity, theme));
+                tvTimelineSubRef[0] = rowTimeline.subtitle;
+                addRowToSection(secMedia, rowTimeline, "timeline folders camera screenshots hide show exclude allowlist blocklist");
+            }
+            sections.add(secMedia);
+        }
 
         // ─────────────────────────────────────────────────────────────────────
         // Section B: Interface & Experiments
         // ─────────────────────────────────────────────────────────────────────
-        SectionHolder secInterface = addSection(content, activity, density, theme, "Interface & Experiments");
+        boolean hasFloatingBar = FloatingTabBarHelper.isPatchIncluded();
+        boolean hasFlagManager = PhenotypeFlagManager.isPatchIncluded();
+        if (hasFloatingBar || hasFlagManager) {
+            SectionHolder secInterface = addSection(content, activity, density, theme, "Interface & Experiments");
 
-        SettingRowView rowFloating = createPreferenceRow(activity, density, theme,
-                "quantum_gm_ic_dock_to_bottom_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
-                "Floating Menu Bar Style",
-                FloatingTabBarHelper.getModeDisplayName(activity),
-                theme.primary,
-                () -> showFloatingBarModeDialog(activity, refreshStateRef[0], theme));
-        tvFloatingBarSubRef[0] = rowFloating.subtitle;
-        addRowToSection(secInterface, rowFloating, "floating menu bar navigation tabs compact stock minimal");
-
-        SettingRowView rowFlags = createPreferenceRow(activity, density, theme,
-                "quantum_gm_ic_tune_vd_theme_24", MaterialVectorDrawable.TYPE_TUNE,
-                "In-App Flag Manager",
-                "Search, filter, and override phenotype feature flags",
-                theme.primary,
-                () -> PhenotypeFlagManager.showFlagManagerDialog(activity));
-        tvFlagsSubRef[0] = rowFlags.subtitle;
-        addRowToSection(secInterface, rowFlags, "flags phenotype overrides search experiments");
-
-        addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_auto_awesome_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
-                        "Curated Flag Presets",
-                        "One-tap Ultra Pixel, Modern UI, and Editor bundles",
+            if (hasFloatingBar) {
+                SettingRowView rowFloating = createPreferenceRow(activity, density, theme,
+                        "quantum_gm_ic_dock_to_bottom_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
+                        "Floating Menu Bar Style",
+                        FloatingTabBarHelper.getModeDisplayName(activity),
                         theme.primary,
-                        () -> PhenotypeFlagManager.showCuratedPresetsDialog(activity, refreshStateRef[0])),
-                "presets ultra pixel modern ui curated");
+                        () -> showFloatingBarModeDialog(activity, refreshStateRef[0], theme));
+                tvFloatingBarSubRef[0] = rowFloating.subtitle;
+                addRowToSection(secInterface, rowFloating, "floating menu bar navigation tabs compact stock minimal");
+            }
 
-        addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_restore_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
-                        "Reset All Flag Overrides",
-                        "Clear custom phenotype flags and restore stock defaults",
-                        MorpheUiPrimitives.dangerFg(theme),
-                        () -> showResetFlagsDialog(activity, refreshStateRef[0], theme)),
-                "reset clear flags restore defaults");
-        sections.add(secInterface);
+            if (hasFlagManager) {
+                SettingRowView rowFlags = createPreferenceRow(activity, density, theme,
+                        "quantum_gm_ic_tune_vd_theme_24", MaterialVectorDrawable.TYPE_TUNE,
+                        "In-App Flag Manager",
+                        "Search, filter, and override phenotype feature flags",
+                        theme.primary,
+                        () -> PhenotypeFlagManager.showFlagManagerDialog(activity));
+                tvFlagsSubRef[0] = rowFlags.subtitle;
+                addRowToSection(secInterface, rowFlags, "flags phenotype overrides search experiments");
+
+                addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
+                                "quantum_gm_ic_auto_awesome_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
+                                "Curated Flag Presets",
+                                "One-tap Ultra Pixel, Modern UI, and Editor bundles",
+                                theme.primary,
+                                () -> PhenotypeFlagManager.showCuratedPresetsDialog(activity, refreshStateRef[0])),
+                        "presets ultra pixel modern ui curated");
+
+                addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
+                                "quantum_gm_ic_restore_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
+                                "Reset All Flag Overrides",
+                                "Clear custom phenotype flags and restore stock defaults",
+                                MorpheUiPrimitives.dangerFg(theme),
+                                () -> showResetFlagsDialog(activity, refreshStateRef[0], theme)),
+                        "reset clear flags restore defaults");
+            }
+            sections.add(secInterface);
+        }
 
         // ─────────────────────────────────────────────────────────────────────
         // Section C: AI, Diagnostics & Cache
         // ─────────────────────────────────────────────────────────────────────
         SectionHolder secAdvanced = addSection(content, activity, density, theme, "AI, Diagnostics & Cache");
 
-        addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_cloud_download_vd_theme_24", MaterialVectorDrawable.TYPE_DOWNLOAD,
-                        "AI & ML Model Manager",
-                        "Inspect and seed Gemini Nano, Magic Eraser, and segmentation assets",
-                        theme.primary,
-                        () -> PhotosModelSeeder.showModelManagerDialog(activity)),
-                "ai ml model manager gemini nano magic eraser seed");
+        if (PhotosModelSeeder.isPatchIncluded()) {
+            addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_cloud_download_vd_theme_24", MaterialVectorDrawable.TYPE_DOWNLOAD,
+                            "AI & ML Model Manager",
+                            "Inspect and seed Gemini Nano, Magic Eraser, and segmentation assets",
+                            theme.primary,
+                            () -> PhotosModelSeeder.showModelManagerDialog(activity)),
+                    "ai ml model manager gemini nano magic eraser seed");
+        }
 
         addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
                         "quantum_gm_ic_notes_vd_theme_24", MaterialVectorDrawable.TYPE_LOGS,
@@ -436,31 +466,35 @@ public final class MorpheSettingsScreen {
                         () -> DiagnosticsDialog.show(activity)),
                 "diagnostics logs logcat dump system debug");
 
-        addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_delete_vd_theme_24", MaterialVectorDrawable.TYPE_DELETE,
-                        "Storage & Cache Cleaner",
-                        "Purge toolkit thumbnail memory cache and temporary export artifacts",
-                        theme.primary, () -> {
-                            NativeToolkitDialog.clearCache();
-                            Toast.makeText(activity, "Morphe: Thumbnail and temporary cache cleared", Toast.LENGTH_SHORT).show();
-                        }),
-                "cache cleaner thumbnail purge temporary");
+        if (toolkitIncluded) {
+            addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_delete_vd_theme_24", MaterialVectorDrawable.TYPE_DELETE,
+                            "Storage & Cache Cleaner",
+                            "Purge toolkit thumbnail memory cache and temporary export artifacts",
+                            theme.primary, () -> {
+                                NativeToolkitDialog.clearCache();
+                                Toast.makeText(activity, "Morphe: Thumbnail and temporary cache cleared", Toast.LENGTH_SHORT).show();
+                            }),
+                    "cache cleaner thumbnail purge temporary");
+        }
 
-        addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_auto_awesome_mosaic_vd_theme_24", MaterialVectorDrawable.TYPE_SYNC,
-                        "Reset MFY Creations Save Status",
-                        "Restore Made-For-You cards in Create tab without deleting files",
-                        theme.primary,
-                        () -> showClearMfyDialog(activity)),
-                "mfy made for you creations reset registry");
+        if (LocalCreationDownloader.isPatchIncluded()) {
+            addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_auto_awesome_mosaic_vd_theme_24", MaterialVectorDrawable.TYPE_SYNC,
+                            "Reset MFY Creations Save Status",
+                            "Restore Made-For-You cards in Create tab without deleting files",
+                            theme.primary,
+                            () -> showClearMfyDialog(activity)),
+                    "mfy made for you creations reset registry");
 
-        addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_history_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
-                        "Reset Story Creations Save Status",
-                        "Restore download buttons on Memories and Story highlights",
-                        theme.primary,
-                        () -> showClearStoryDialog(activity)),
-                "story memories creations reset registry");
+            addRowToSection(secAdvanced, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_history_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
+                            "Reset Story Creations Save Status",
+                            "Restore download buttons on Memories and Story highlights",
+                            theme.primary,
+                            () -> showClearStoryDialog(activity)),
+                    "story memories creations reset registry");
+        }
         sections.add(secAdvanced);
 
         // ─────────────────────────────────────────────────────────────────────
@@ -507,7 +541,7 @@ public final class MorpheSettingsScreen {
             public void afterTextChanged(Editable s) {
                 String q = s == null ? "" : s.toString().trim().toLowerCase(Locale.US);
                 btnClearSearch.setVisibility(q.isEmpty() ? View.GONE : View.VISIBLE);
-                hubTopSection.setVisibility(q.isEmpty() ? View.VISIBLE : View.GONE);
+                hubTopSection.setVisibility(toolkitIncluded && q.isEmpty() ? View.VISIBLE : View.GONE);
 
                 int visibleSections = 0;
                 for (SectionHolder sec : sections) {
@@ -538,26 +572,73 @@ public final class MorpheSettingsScreen {
         // ─────────────────────────────────────────────────────────────────────
         final long[] localExportStats = new long[]{-1L, 0L}; // [fileCount, totalBytes]
         refreshStateRef[0] = () -> {
-            ExportSessionLedger.SessionSnapshot snap = MediaExportEngine.getInstance(activity).getSnapshot();
-            int remaining = snap.pendingCount + snap.activeCount;
-            boolean isRunning = snap.state == ExportSessionLedger.SessionState.RUNNING && remaining > 0;
-            boolean isPaused = snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0;
+            if (toolkitIncluded) {
+                ExportSessionLedger.SessionSnapshot snap = MediaExportEngine.getInstance(activity).getSnapshot();
+                int remaining = snap.pendingCount + snap.activeCount;
+                boolean isRunning = snap.state == ExportSessionLedger.SessionState.RUNNING && remaining > 0;
+                boolean isPaused = snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0;
 
-            // Hub Switcher live badge
-            hubSlot.removeAllViews();
-            hubSlot.addView(MorpheUiPrimitives.buildHubSwitcher(
-                    activity, density, theme, MorpheUiPrimitives.HUB_SETTINGS,
-                    (isRunning || isPaused) ? remaining : 0, isPaused,
-                    null, openToolkit, openQueue));
+                // Hub Switcher live badge
+                hubSlot.removeAllViews();
+                hubSlot.addView(MorpheUiPrimitives.buildHubSwitcher(
+                        activity, density, theme, MorpheUiPrimitives.HUB_SETTINGS,
+                        (isRunning || isPaused) ? remaining : 0, isPaused,
+                        null, openToolkit, openQueue));
 
-            // Real free device space + export folder MediaStore totals
-            long freeBytes = StorageScanner.getAvailableDeviceBytes();
-            tvMetricFree.setText("Device Free\n" + StorageScanner.formatBytes(freeBytes));
-            if (localExportStats[0] >= 0L) {
-                tvMetricExported.setText("Export Folder\n" + localExportStats[0] + " files • "
-                        + StorageScanner.formatBytes(localExportStats[1]));
-            } else {
-                tvMetricExported.setText("Export Folder\nScanning...");
+                // Real free device space + export folder MediaStore totals
+                long freeBytes = StorageScanner.getAvailableDeviceBytes();
+                tvMetricFree.setText("Device Free\n" + StorageScanner.formatBytes(freeBytes));
+                if (localExportStats[0] >= 0L) {
+                    tvMetricExported.setText("Export Folder\n" + localExportStats[0] + " files • "
+                            + StorageScanner.formatBytes(localExportStats[1]));
+                } else {
+                    tvMetricExported.setText("Export Folder\nScanning...");
+                }
+
+                // Hero card live state (shows CTA only when export is active/paused)
+                if (isRunning) {
+                    tvHeroTitle.setText("Export Active • " + snap.doneCount + " / " + snap.totalCount);
+                    String speedStr = snap.speedMBs >= 0.1 ? String.format(Locale.US, " • %.1f MB/s", snap.speedMBs) : "";
+                    String etaStr = MediaExportEngine.formatEta(snap.etaSeconds);
+                    tvHeroSub.setText(MediaExportEngine.formatBytes(snap.downloadedBytes) + " / "
+                            + MediaExportEngine.formatBytes(snap.totalEstimatedBytes)
+                            + speedStr + (etaStr.isEmpty() ? "" : " • " + etaStr));
+                    heroProgress.setVisibility(View.VISIBLE);
+                    heroProgress.setProgress((int) Math.min(1000L,
+                            (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
+                    btnHeroAction.setVisibility(View.VISIBLE);
+                    btnHeroAction.setText("Pause");
+                    btnHeroAction.setTextColor(theme.onPrimaryContainer);
+                    btnHeroAction.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                            theme.primaryContainer, 0x225AE3CF, theme.cardBorderActive, (int) Math.max(1, density), 12 * density));
+                    btnHeroAction.setOnClickListener(v -> {
+                        ExportForegroundService.pauseExport(activity);
+                        refreshStateRef[0].run();
+                    });
+                } else if (isPaused) {
+                    tvHeroTitle.setText("Export Paused • " + snap.doneCount + " / " + snap.totalCount);
+                    tvHeroSub.setText(remaining + " item(s) waiting • "
+                            + MediaExportEngine.formatBytes(snap.downloadedBytes) + " saved so far");
+                    heroProgress.setVisibility(View.VISIBLE);
+                    heroProgress.setProgress((int) Math.min(1000L,
+                            (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
+                    btnHeroAction.setVisibility(View.VISIBLE);
+                    btnHeroAction.setText("Resume");
+                    btnHeroAction.setTextColor(theme.onPrimary);
+                    btnHeroAction.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                            theme.primary, 0x22FFFFFF, theme.primary, 0, 12 * density));
+                    btnHeroAction.setOnClickListener(v -> {
+                        ExportForegroundService.resumeExport(activity);
+                        refreshStateRef[0].run();
+                    });
+                } else {
+                    tvHeroTitle.setText("Device Ready for Batch Export");
+                    long safeCap = Math.max(0L, freeBytes - app.morphe.extension.shared.patches.toolkit.ToolkitBatchPlanner.DEFAULT_RESERVE_BYTES);
+                    tvHeroSub.setText(StorageScanner.formatBytes(safeCap)
+                            + " safe batch headroom (keeps 5 GB free reserve)");
+                    heroProgress.setVisibility(View.GONE);
+                    btnHeroAction.setVisibility(View.GONE);
+                }
             }
 
             // Row dynamic summaries
@@ -576,89 +657,46 @@ public final class MorpheSettingsScreen {
             if (tvFlagsSubRef[0] != null) {
                 tvFlagsSubRef[0].setText("Search, filter, and override phenotype feature flags");
             }
-
-            // Hero card live state (shows CTA only when export is active/paused)
-            if (isRunning) {
-                tvHeroTitle.setText("Export Active • " + snap.doneCount + " / " + snap.totalCount);
-                String speedStr = snap.speedMBs >= 0.1 ? String.format(Locale.US, " • %.1f MB/s", snap.speedMBs) : "";
-                String etaStr = MediaExportEngine.formatEta(snap.etaSeconds);
-                tvHeroSub.setText(MediaExportEngine.formatBytes(snap.downloadedBytes) + " / "
-                        + MediaExportEngine.formatBytes(snap.totalEstimatedBytes)
-                        + speedStr + (etaStr.isEmpty() ? "" : " • " + etaStr));
-                heroProgress.setVisibility(View.VISIBLE);
-                heroProgress.setProgress((int) Math.min(1000L,
-                        (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
-                btnHeroAction.setVisibility(View.VISIBLE);
-                btnHeroAction.setText("Pause");
-                btnHeroAction.setTextColor(theme.onPrimaryContainer);
-                btnHeroAction.setBackground(MorpheUiPrimitives.ripplePillDrawable(
-                        theme.primaryContainer, 0x225AE3CF, theme.cardBorderActive, (int) Math.max(1, density), 12 * density));
-                btnHeroAction.setOnClickListener(v -> {
-                    ExportForegroundService.pauseExport(activity);
-                    refreshStateRef[0].run();
-                });
-            } else if (isPaused) {
-                tvHeroTitle.setText("Export Paused • " + snap.doneCount + " / " + snap.totalCount);
-                tvHeroSub.setText(remaining + " item(s) waiting • "
-                        + MediaExportEngine.formatBytes(snap.downloadedBytes) + " saved so far");
-                heroProgress.setVisibility(View.VISIBLE);
-                heroProgress.setProgress((int) Math.min(1000L,
-                        (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
-                btnHeroAction.setVisibility(View.VISIBLE);
-                btnHeroAction.setText("Resume");
-                btnHeroAction.setTextColor(theme.onPrimary);
-                btnHeroAction.setBackground(MorpheUiPrimitives.ripplePillDrawable(
-                        theme.primary, 0x22FFFFFF, theme.primary, 0, 12 * density));
-                btnHeroAction.setOnClickListener(v -> {
-                    ExportForegroundService.resumeExport(activity);
-                    refreshStateRef[0].run();
-                });
-            } else {
-                tvHeroTitle.setText("Device Ready for Batch Export");
-                long safeCap = Math.max(0L, freeBytes - app.morphe.extension.shared.patches.toolkit.ToolkitBatchPlanner.DEFAULT_RESERVE_BYTES);
-                tvHeroSub.setText(StorageScanner.formatBytes(safeCap)
-                        + " safe batch headroom (keeps 5 GB free reserve)");
-                heroProgress.setVisibility(View.GONE);
-                btnHeroAction.setVisibility(View.GONE);
-            }
         };
 
         refreshStateRef[0].run();
 
-        // Background scan of export folder stats via MediaStore (non-blocking)
-        STATS_EXEC.execute(() -> {
-            long[] stats = StorageScanner.getExportFolderSummary(activity);
-            localExportStats[0] = stats[0];
-            localExportStats[1] = stats[1];
-            root.post(() -> {
-                if (refreshStateRef[0] != null) refreshStateRef[0].run();
+        if (toolkitIncluded) {
+            // Background scan of export folder stats via MediaStore (non-blocking)
+            STATS_EXEC.execute(() -> {
+                long[] stats = StorageScanner.getExportFolderSummary(activity);
+                localExportStats[0] = stats[0];
+                localExportStats[1] = stats[1];
+                root.post(() -> {
+                    if (refreshStateRef[0] != null) refreshStateRef[0].run();
+                });
             });
-        });
 
-        // Live queue updates while settings screen is attached
-        final MediaExportEngine.EngineListener listener = new MediaExportEngine.EngineListener() {
-            @Override
-            public void onProgressUpdated(ExportSessionLedger.SessionSnapshot snapshot) {
-                root.post(() -> {
-                    if (refreshStateRef[0] != null) refreshStateRef[0].run();
-                });
-            }
+            // Live queue updates while settings screen is attached
+            final MediaExportEngine.EngineListener listener = new MediaExportEngine.EngineListener() {
+                @Override
+                public void onProgressUpdated(ExportSessionLedger.SessionSnapshot snapshot) {
+                    root.post(() -> {
+                        if (refreshStateRef[0] != null) refreshStateRef[0].run();
+                    });
+                }
 
-            @Override
-            public void onSessionFinished(ExportSessionLedger.SessionSnapshot snapshot) {
-                root.post(() -> {
-                    if (refreshStateRef[0] != null) refreshStateRef[0].run();
-                });
-            }
-        };
-        MediaExportEngine.getInstance(activity).addListener(listener);
-        root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {}
-            @Override
-            public void onViewDetachedFromWindow(View v) {
-                MediaExportEngine.getInstance(activity).removeListener(listener);
-            }
-        });
+                @Override
+                public void onSessionFinished(ExportSessionLedger.SessionSnapshot snapshot) {
+                    root.post(() -> {
+                        if (refreshStateRef[0] != null) refreshStateRef[0].run();
+                    });
+                }
+            };
+            MediaExportEngine.getInstance(activity).addListener(listener);
+            root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {}
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                    MediaExportEngine.getInstance(activity).removeListener(listener);
+                }
+            });
+        }
 
         scroll.addView(content);
         root.addView(scroll);

@@ -73,7 +73,7 @@ public final class TimelineSqlRewriter {
         for (String b : buckets) {
             if (b != null) {
                 String trimmed = b.trim();
-                if (!trimmed.isEmpty()) {
+                if (!trimmed.isEmpty() && trimmed.matches("-?\\d+")) {
                     clean.add(trimmed);
                 }
             }
@@ -114,8 +114,8 @@ public final class TimelineSqlRewriter {
         StringBuffer sb = new StringBuffer();
         while (matcher.find()) {
             int start = matcher.start();
-            String prefix = sql.substring(Math.max(0, start - 6), start).toUpperCase(Locale.ROOT);
-            if (prefix.endsWith("NOT ") || prefix.endsWith("NOT\t")) {
+            String prefix = sql.substring(Math.max(0, start - 8), start);
+            if (prefix.matches("(?is).*\\bNOT\\s+")) {
                 continue;
             }
             matcher.appendReplacement(sb, Matcher.quoteReplacement("0=1 AND " + matcher.group()));
@@ -253,7 +253,7 @@ public final class TimelineSqlRewriter {
         // 2. Hide Camera (#89):
         if (hideCamera) {
             result = result.replace("local_media.in_camera_folder = 1", "local_media.in_camera_folder = -1");
-            result = result.replace("local_media.in_camera_folder=1", "local_media.in_camera_folder=-1");
+            result = result.replace("local_media.in_camera_folder=1", "local_media.in_camera_folder = -1");
             result = result.replace("+local_in_camera_folder = 1", "+local_in_camera_folder = -1");
             result = result.replace("+local_in_camera_folder=1", "+local_in_camera_folder=-1");
         }
@@ -265,8 +265,12 @@ public final class TimelineSqlRewriter {
 
             if (result.contains("local_media.in_camera_folder = -1")) {
                 result = result.replace("local_media.in_camera_folder = -1", "local_media.bucket_id IN (" + bucketList + ")");
+            } else if (result.contains("local_media.in_camera_folder=-1")) {
+                result = result.replace("local_media.in_camera_folder=-1", "local_media.bucket_id IN (" + bucketList + ")");
             } else if (result.contains("local_media.in_camera_folder = 1")) {
                 result = result.replace("local_media.in_camera_folder = 1", "(local_media.in_camera_folder = 1 OR local_media.bucket_id IN (" + bucketList + "))");
+            } else if (result.contains("local_media.in_camera_folder=1")) {
+                result = result.replace("local_media.in_camera_folder=1", "(local_media.in_camera_folder=1 OR local_media.bucket_id IN (" + bucketList + "))");
             }
         }
 

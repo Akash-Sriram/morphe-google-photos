@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -45,9 +46,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.Switch;
@@ -55,6 +56,7 @@ import android.graphics.drawable.Drawable;
 import java.util.Locale;
 
 public final class PhotosModelSeeder {
+    public static boolean isPatchIncluded() { return false; }
     private static final Object LOCK = new Object();
     private static volatile boolean isSeeded = false;
     private static volatile boolean isDownloading = false;
@@ -118,10 +120,10 @@ public final class PhotosModelSeeder {
         }
 
         // 2. Chipset & Board fallback list for budget SoCs with known Gralloc format 56 limitations
-        final String board = Build.BOARD != null ? Build.BOARD.toLowerCase() : "";
-        final String hardware = Build.HARDWARE != null ? Build.HARDWARE.toLowerCase() : "";
+        final String board = Build.BOARD != null ? Build.BOARD.toLowerCase(Locale.ROOT) : "";
+        final String hardware = Build.HARDWARE != null ? Build.HARDWARE.toLowerCase(Locale.ROOT) : "";
         final String socModel = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.SOC_MODEL != null)
-                ? Build.SOC_MODEL.toLowerCase()
+                ? Build.SOC_MODEL.toLowerCase(Locale.ROOT)
                 : "";
 
         List<String> lowTierKeywords = Arrays.asList(
@@ -176,6 +178,14 @@ public final class PhotosModelSeeder {
     // 3 parallel download threads: fast enough to complete quickly, low enough not to starve photo sync
     private static final int DOWNLOAD_PARALLELISM = 3;
 
+    public static boolean isBypassAutoDownload() {
+        return false;
+    }
+
+    public static boolean getDefaultAutoDownload() {
+        return !isBypassAutoDownload();
+    }
+
     public static boolean isAutoDownloadEnabled() {
         return isAutoDownloadEnabled(Utils.getContextOrNull());
     }
@@ -183,16 +193,17 @@ public final class PhotosModelSeeder {
     public static boolean isAutoDownloadEnabled(Context context) {
         Boolean cached = sCachedAutoDownloadEnabled;
         if (cached != null) return cached;
+        boolean fallback = getDefaultAutoDownload();
         try {
             Context ctx = context != null ? context : Utils.getContextOrNull();
             if (ctx != null) {
                 boolean value = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                        .getBoolean(PREF_KEY_AUTO_DOWNLOAD_MODELS, true);
+                        .getBoolean(PREF_KEY_AUTO_DOWNLOAD_MODELS, fallback);
                 sCachedAutoDownloadEnabled = value;
                 return value;
             }
         } catch (Throwable ignored) {}
-        return true;
+        return fallback;
     }
 
     public static void setAutoDownloadEnabled(Context context, boolean enabled) {
@@ -210,8 +221,8 @@ public final class PhotosModelSeeder {
             if (!enabled) {
                 try {
                     File modelsDir = new File(context.getFilesDir(), MDD_MODELS_REL_PATH);
-                    if (modelsDir.exists()) {
-                        CdnAssetDownloader.lockDirectory(modelsDir);
+                    if (modelsDir.exists() && countModelsInDir(modelsDir) == 0) {
+                        CdnAssetDownloader.unlockOwnerDirectory(modelsDir);
                     }
                 } catch (Throwable ignored) {}
             }
@@ -247,7 +258,7 @@ public final class PhotosModelSeeder {
 
     /**
      * Deletes all cached MDD AI model files to reclaim storage and pauses startup auto-download.
-     * Directory remains locked read-only while auto-download is off so GMS/MDD cannot silently refill it.
+     * Leaves the empty model directory writable for owner so stock on-demand editing downloads still work.
      */
     public static long deleteCachedModels(Context context) {
         if (context == null) return 0L;
@@ -270,7 +281,7 @@ public final class PhotosModelSeeder {
                     }
                 }
             }
-            CdnAssetDownloader.lockDirectory(modelsDir);
+            CdnAssetDownloader.unlockOwnerDirectory(modelsDir);
         }
         final long finalFreed = freedBytes;
         Logger.printInfo(() -> "PhotosModelSeeder: Deleted cached AI models (" + formatStorageBytes(finalFreed) + " freed)");
@@ -337,6 +348,15 @@ public final class PhotosModelSeeder {
             File targetModelsDir = new File(filesDir, MDD_MODELS_REL_PATH);
             purgeGpuModelsIfUnsupported(targetModelsDir);
 
+            // When auto-download is bypassed/paused and no cached models exist, avoid injecting
+            // synthetic manifests so stock on-demand MDD behavior stays clean until user seeds manually.
+            if (!isAutoDownloadEnabled(context) && countModelsInDir(targetModelsDir) == 0) {
+                if (targetModelsDir.exists()) {
+                    CdnAssetDownloader.unlockOwnerDirectory(targetModelsDir);
+                }
+                return;
+            }
+
             File dataDir = new File(context.getApplicationInfo().dataDir);
             File prefsDir = new File(dataDir, SHARED_PREFS_DIR_NAME);
             File groupsXml = new File(prefsDir, MDD_GROUPS_XML);
@@ -350,7 +370,7 @@ public final class PhotosModelSeeder {
             if (!groupsOk || !sharedFilesOk || !migrationsOk) {
                 Logger.printInfo(() -> "PhotosModelSeeder: ensureManifestsFast: Incomplete manifests (groups=" + groupsOk +
                         ", files=" + sharedFilesOk + ", mig=" + migrationsOk + ") for " + pkg + ". Injecting immediately...");
-                CdnAssetDownloader.unlockDirectory(prefsDir);
+                CdnAssetDownloader.unlockOwnerDirectory(prefsDir);
                 injectManifests(prefsDir, pkg);
             }
         } catch (Throwable t) {
@@ -413,8 +433,10 @@ public final class PhotosModelSeeder {
                 // Purge any residual GPU models if this device requires CPU fallback
                 purgeGpuModelsIfUnsupported(targetModelsDir);
 
-                // Seed authentic story fonts immediately in background
-                StoryFontResolver.ensureFontsAsync(context);
+                // Seed authentic story fonts immediately in background when font patch is included
+                if (StoryFontResolver.isPatchIncluded()) {
+                    StoryFontResolver.ensureFontsAsync(context);
+                }
 
                 int expected = getExpectedModelCount();
                 int modelCount = countModelsInDir(targetModelsDir);
@@ -428,18 +450,19 @@ public final class PhotosModelSeeder {
                 boolean manifestsComplete = groupsOk && sharedFilesOk && migrationsOk;
                 boolean hasZeroBytes = hasZeroByteFiles(targetModelsDir);
 
+                if (!forceDownload && !isAutoDownloadEnabled(context)) {
+                    Logger.printInfo(() -> "PhotosModelSeeder: Auto-download is disabled by user preference; skipping startup model download.");
+                    if (targetModelsDir.exists() && modelCount == 0) {
+                        CdnAssetDownloader.unlockOwnerDirectory(targetModelsDir);
+                    }
+                    return;
+                }
+
                 // Inject manifest registry immediately if any manifest is missing or incomplete
                 if (!manifestsComplete) {
                     Logger.printInfo(() -> "PhotosModelSeeder: Injecting/patching complete MDD manifests into shared_prefs for " + pkg);
-                    CdnAssetDownloader.unlockDirectory(prefsDir);
+                    CdnAssetDownloader.unlockOwnerDirectory(prefsDir);
                     injectManifests(prefsDir, pkg);
-                }
-
-                if (!forceDownload && !isAutoDownloadEnabled(context)) {
-                    Logger.printInfo(() -> "PhotosModelSeeder: Auto-download is disabled by user preference; skipping startup model download.");
-                    if (!targetModelsDir.exists()) targetModelsDir.mkdirs();
-                    CdnAssetDownloader.lockDirectory(targetModelsDir);
-                    return;
                 }
 
                 Logger.printInfo(() -> "PhotosModelSeeder: ensureSeeded() called for " + pkg + ". Current models count=" + modelCount +
@@ -540,7 +563,7 @@ public final class PhotosModelSeeder {
                 if (!prefsDir.exists()) prefsDir.mkdirs();
 
                 CdnAssetDownloader.unlockDirectory(targetModelsDir);
-                CdnAssetDownloader.unlockDirectory(prefsDir);
+                CdnAssetDownloader.unlockOwnerDirectory(prefsDir);
 
                 Map<String, String> urlToFile = parseUrlToFileMapping();
                 final Map<String, String> fileToSha = parseFileToShaMapping();
@@ -593,7 +616,6 @@ public final class PhotosModelSeeder {
                     isSeeded = true;
                     Logger.printInfo(() -> "PhotosModelSeeder: All " + finalDownloaded + " models downloaded and seeded.");
                 } else if (sDownloadCancelled) {
-                    CdnAssetDownloader.lockDirectory(targetModelsDir);
                     Logger.printInfo(() -> "PhotosModelSeeder: Background download stopped because auto-download was disabled.");
                 } else {
                     Logger.printInfo(() -> "PhotosModelSeeder: Downloaded " + finalDownloaded + " of " + total + " models.");
@@ -603,9 +625,6 @@ public final class PhotosModelSeeder {
                 Logger.printInfo(() -> "PhotosModelSeeder: Parallel download failed: " + t.getMessage());
             } finally {
                 isDownloading = false;
-                if (!isAutoDownloadEnabled(context)) {
-                    CdnAssetDownloader.lockDirectory(targetModelsDir);
-                }
             }
         }, "PhotosModelCoordinator");
         coordinator.setPriority(Thread.MIN_PRIORITY);
@@ -1047,7 +1066,7 @@ public final class PhotosModelSeeder {
                 if (!targetModelsDir.exists()) targetModelsDir.mkdirs();
 
                 CdnAssetDownloader.unlockDirectory(targetModelsDir);
-                CdnAssetDownloader.unlockDirectory(prefsDir);
+                CdnAssetDownloader.unlockOwnerDirectory(prefsDir);
 
                 Map<String, String> fileToSha = parseFileToShaMapping();
                 Map<String, String> fileToUrl = parseFileToUrlMapping();
@@ -1615,7 +1634,7 @@ public final class PhotosModelSeeder {
 
     private static String formatGroupName(String raw) {
         if (raw == null) return "AI Model Pack";
-        String lower = raw.toLowerCase();
+        String lower = raw.toLowerCase(Locale.ROOT);
         if (lower.contains("magic") || lower.contains("eraser") || lower.contains("inpaint") || lower.contains("buttercup") || lower.contains("udon")) return "Magic Eraser & Camouflage";
         if (lower.contains("portrait") || lower.contains("face") || lower.contains("relight") || lower.contains("segmenter")) return "Portrait Relight & Blur";
         if (lower.contains("sky") || lower.contains("color_pop")) return "Sky Suggestions & Color Pop";

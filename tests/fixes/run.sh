@@ -112,7 +112,46 @@ rebuild_opt_b = db.execute(queries["SQL_REBUILD_EXCL_OPT_B"]).fetchall()
 assert rebuild_opt_b == [(1000, 2), (4000, 1)], rebuild_opt_b
 rebuild_no_burst = db.execute(queries["SQL_REBUILD_NO_BURST"]).fetchall()
 assert rebuild_no_burst == [(1000, 3), (4000, 1)], rebuild_no_burst
-print("Passed 16 SQLite end-to-end timeline assertions.")
+
+# Joined main-grid query (with local_media) & burst/state/null-folder edge cases
+db.executescript("""
+INSERT INTO media VALUES
+  (11, "burst_primary", NULL, 0, 1, 1, 0, 0, 0, "com.android.camera", 0, 1, 5000),
+  (12, "burst_secondary", NULL, 0, 1, 1, 0, 0, 0, "com.android.camera", 0, 1, 5000),
+  (13, "burst_child_bucket", NULL, 0, 1, 1, 0, 0, 0, "com.android.camera", 0, 1, 5000),
+  (14, "cam_archived", NULL, 0, 1, 1, 0, 1, 0, "com.android.camera", 0, 1, 5000),
+  (15, "cam_deleted", NULL, 0, 1, 1, 1, 0, 0, "com.android.camera", 0, 1, 5000),
+  (16, "dl_bad_state", NULL, 1, 1, 0, 0, 0, 0, "com.android.providers.downloads", 0, 1, 5000),
+  (17, "dl_desired_del", NULL, 1, 1, 0, 0, 0, 0, "com.android.providers.downloads", 0, 1, 5000),
+  (18, "cam_no_lm_row", NULL, 0, 1, 1, 0, 0, 0, "com.android.camera", 0, 1, 5000);
+INSERT INTO local_media VALUES
+  ("burst_primary", -1739773001, NULL, 0, 0, 0, 1),
+  ("burst_secondary", -1739773001, "Camera", 0, 0, 0, 1),
+  ("burst_child_bucket", -1739773001, "Camera", 0, 0, 0, 1),
+  ("dl_bad_state", 540528482, "Download", 1, 0, 0, 0),
+  ("dl_desired_del", 540528482, "Download", 0, 2, 0, 0);
+INSERT INTO burst_media VALUES
+  ("burst_primary", NULL, 1),
+  ("burst_secondary", NULL, 0),
+  ("burst_child_bucket", "burst_1", 0);
+""")
+
+main_cam = keys(queries["SQL_MAIN_GRID_CAM"])
+assert "burst_primary" in main_cam and "burst_secondary" not in main_cam and "burst_child_bucket" not in main_cam, main_cam
+assert "cam_archived" not in main_cam and "cam_deleted" not in main_cam and "cam_cloud" in main_cam, main_cam
+
+main_hide = keys(queries["SQL_MAIN_GRID_HIDE_CAM"])
+assert main_hide == ["cam_cloud", "work_backed"], main_hide
+
+main_dl = keys(queries["SQL_MAIN_GRID_CUSTOM_DL"])
+assert "dl_local" in main_dl and "dl_bad_state" not in main_dl and "dl_desired_del" not in main_dl, main_dl
+
+main_no_lm = keys(queries["SQL_MAIN_GRID_NO_LM"])
+assert "cam_no_lm_row" in main_no_lm and "cloud_syncing" in main_no_lm, main_no_lm
+main_excl_hide_cam = keys(queries["SQL_MAIN_GRID_EXCL_HIDE_CAM"])
+assert "cam_no_lm_row" not in main_excl_hide_cam and "cloud_syncing" in main_excl_hide_cam, main_excl_hide_cam
+
+print("Passed 25 SQLite end-to-end timeline assertions.")
 '
 else
     java -cp "$test_classes" FixRegressionTest

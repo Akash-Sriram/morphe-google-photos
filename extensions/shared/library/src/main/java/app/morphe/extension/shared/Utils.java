@@ -630,6 +630,10 @@ public class Utils {
     }
 
     public static void seedPhenotypeEarly(Context context) {
+        if (!app.morphe.extension.shared.patches.PhenotypeFlagManager.isPatchIncluded()
+                && !app.morphe.extension.shared.patches.GmsCoreSupportPatch.isPatchIncluded()) {
+            return;
+        }
         try {
             app.morphe.extension.shared.patches.PhenotypeSeedData.ensureSeeded(context);
         } catch (Throwable t) {
@@ -638,6 +642,10 @@ public class Utils {
     }
 
     public static void seedPhenotypeFlags(Context context) {
+        if (!app.morphe.extension.shared.patches.PhenotypeFlagManager.isPatchIncluded()
+                && !app.morphe.extension.shared.patches.GmsCoreSupportPatch.isPatchIncluded()) {
+            return;
+        }
         try {
             app.morphe.extension.shared.patches.PhenotypeSeedData.ensureSeeded(context);
         } catch (Throwable ignored) {}

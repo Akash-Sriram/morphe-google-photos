@@ -36,25 +36,40 @@ public interface SharedPreferences {
 
         @Override public Map<String, ?> getAll() { return new HashMap<>(data); }
         @Override public String getString(String k, String d) {
-            Object v = data.get(k); return v instanceof String ? (String) v : d;
+            Object v = data.get(k);
+            if (v == null) return d;
+            if (!(v instanceof String)) throw new ClassCastException(v.getClass().getName());
+            return (String) v;
         }
         @Override @SuppressWarnings("unchecked") public Set<String> getStringSet(String k, Set<String> d) {
-            Object v = data.get(k); return v instanceof Set ? new HashSet<>((Set<String>) v) : d;
+            Object v = data.get(k);
+            if (v == null) return d;
+            if (!(v instanceof Set)) throw new ClassCastException(v.getClass().getName());
+            return new HashSet<>((Set<String>) v);
         }
         @Override public int getInt(String k, int d) {
             Object v = data.get(k);
-            if (v instanceof Integer) return (Integer) v;
-            if (v != null && !(v instanceof Number)) throw new ClassCastException(v.getClass().getName());
-            return d;
+            if (v == null) return d;
+            if (!(v instanceof Integer)) throw new ClassCastException(v.getClass().getName());
+            return (Integer) v;
         }
         @Override public long getLong(String k, long d) {
-            Object v = data.get(k); return v instanceof Long ? (Long) v : d;
+            Object v = data.get(k);
+            if (v == null) return d;
+            if (!(v instanceof Long)) throw new ClassCastException(v.getClass().getName());
+            return (Long) v;
         }
         @Override public float getFloat(String k, float d) {
-            Object v = data.get(k); return v instanceof Float ? (Float) v : d;
+            Object v = data.get(k);
+            if (v == null) return d;
+            if (!(v instanceof Float)) throw new ClassCastException(v.getClass().getName());
+            return (Float) v;
         }
         @Override public boolean getBoolean(String k, boolean d) {
-            Object v = data.get(k); return v instanceof Boolean ? (Boolean) v : d;
+            Object v = data.get(k);
+            if (v == null) return d;
+            if (!(v instanceof Boolean)) throw new ClassCastException(v.getClass().getName());
+            return (Boolean) v;
         }
         @Override public boolean contains(String k) { return data.containsKey(k); }
 
@@ -65,10 +80,12 @@ public interface SharedPreferences {
                 private boolean clearAll = false;
 
                 @Override public Editor putString(String k, String v) {
-                    if (v == null) removals.add(k); else pending.put(k, v); return this;
+                    if (v == null) { removals.add(k); pending.remove(k); } else { pending.put(k, v); removals.remove(k); }
+                    return this;
                 }
                 @Override public Editor putStringSet(String k, Set<String> v) {
-                    if (v == null) removals.add(k); else pending.put(k, new HashSet<>(v)); return this;
+                    if (v == null) { removals.add(k); pending.remove(k); } else { pending.put(k, new HashSet<>(v)); removals.remove(k); }
+                    return this;
                 }
                 @Override public Editor putInt(String k, int v) { pending.put(k, v); return this; }
                 @Override public Editor putLong(String k, long v) { pending.put(k, v); return this; }

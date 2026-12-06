@@ -1,8 +1,10 @@
 package app.morphe.patches.googlephotos.misc.flags
 
 import app.morphe.patcher.patch.bytecodePatch
-import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
+import app.morphe.patches.googlephotos.misc.flags.settingsPatch
+import app.morphe.patches.shared.compat.AppCompatibilities
 import app.morphe.util.returnEarly
+import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.iface.ClassDef
 import com.android.tools.smali.dexlib2.iface.Method
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
@@ -44,8 +46,15 @@ private fun Method.fieldRefs(): Sequence<FieldReference> =
  * Dynamically resolves obfuscated Google Photos internal symbols at patch time
  * against the exact APK being patched and binds them into [ToolkitBindings].
  */
-val toolkitBindingsPatch = bytecodePatch {
-    dependsOn(sharedExtensionPatch)
+@Suppress("unused")
+val toolkitBindingsPatch = bytecodePatch(
+    name = "Google Photos toolkit",
+    description = "Enables the Native Media Toolkit, WebView Toolkit bridge, and resumable Batch Export Queue " +
+        "inside Morphe Settings.",
+    default = true,
+) {
+    compatibleWith(AppCompatibilities.GOOGLE_PHOTOS)
+    dependsOn(settingsPatch)
 
     execute {
         val logger = Logger.getLogger("ToolkitBindingsPatch")
@@ -642,5 +651,6 @@ val toolkitBindingsPatch = bytecodePatch {
         }
 
         logger.info("Bound Toolkit symbols dynamically for target APK (serviceLocator=$serviceLocatorClass#$serviceLocatorMethod)")
+        setExtensionIsPatchIncluded("Lapp/morphe/extension/shared/patches/toolkit/ToolkitBindings;")
     }
 }

@@ -10,6 +10,7 @@ public final class DiagnosticRedactor {
     private static final Pattern BEARER = Pattern.compile("(?i)\\b(?:bearer|basic)\\s+[^\\s,;\"']+");
     private static final Pattern TOKEN = Pattern.compile("(?i)\\b(auth_token|access_token|refresh_token|id_token|api_key|password|rapt|SAPISID|SID|HSID|SSID|bearer)[\"']?\\s*[:=]\\s*(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|[^\\s,;\"'}]+)");
     private static final Pattern JWT = Pattern.compile("\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\b");
+    private static final Pattern GOOGLE_OAUTH = Pattern.compile("\\bya29\\.[A-Za-z0-9_.-]{20,}\\b");
 
     private DiagnosticRedactor() {}
 
@@ -22,6 +23,7 @@ public final class DiagnosticRedactor {
         result = TOKEN.matcher(result).replaceAll("$1=[REDACTED_TOKEN]");
         result = result.replaceAll("(?:/storage/|/sdcard/|/data/|/mnt/)[^\\r\\n<>\"]+", "[REDACTED_PATH]");
         result = JWT.matcher(result).replaceAll("[REDACTED_TOKEN]");
+        result = GOOGLE_OAUTH.matcher(result).replaceAll("[REDACTED_TOKEN]");
         return result.length() > 32768 ? result.substring(0, 32768) + " [TRUNCATED]" : result;
     }
 }

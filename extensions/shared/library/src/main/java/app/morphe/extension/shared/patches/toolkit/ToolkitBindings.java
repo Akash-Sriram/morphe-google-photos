@@ -15,6 +15,8 @@ import java.util.Set;
 @SuppressWarnings({"unused", "SameReturnValue"})
 public final class ToolkitBindings {
 
+    public static boolean isPatchIncluded() { return false; }
+
     // Core infrastructure
     public static String getServiceLocatorClass() { return ""; }
     public static String getServiceLocatorMethod() { return ""; }

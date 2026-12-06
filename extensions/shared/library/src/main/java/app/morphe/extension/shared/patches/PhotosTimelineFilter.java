@@ -34,8 +34,8 @@ import java.util.Set;
 
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.diagnostics.SafeLog;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 
 /**
  * Manages timeline folder filtering:
@@ -44,6 +44,7 @@ import app.morphe.extension.shared.settings.MorpheUiPrimitives;
  *    with independently saved folder selections (#46, #106, #110).
  */
 public final class PhotosTimelineFilter {
+    public static boolean isPatchIncluded() { return false; }
 
     private static final String PREFS_NAME = "morphe_settings";
     public static final String PREF_KEY_HIDE_CAMERA = "morphe_hide_camera_in_timeline";
@@ -528,8 +529,8 @@ public final class PhotosTimelineFilter {
         boolean changed = !result.equals(sql);
         SafeLog.i("PhotosTimelineFilter", "filterTimelineSqlQuery: modified=" + changed);
         if (changed) {
-            android.util.Log.i("PhotosTimelineFilter", "Original SQL: " + sql);
-            android.util.Log.i("PhotosTimelineFilter", "Rewritten SQL: " + result);
+            SafeLog.i("PhotosTimelineFilter", "Original SQL: " + sql);
+            SafeLog.i("PhotosTimelineFilter", "Rewritten SQL: " + result);
         }
 
         return result;

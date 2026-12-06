@@ -45,6 +45,10 @@ public class StorageScanner {
         public final double latitude;
         public final double longitude;
         public final String caption;
+        public long perceptualHash = 0L;
+        public int clusterId = 0;
+        public boolean isDuplicate = false;
+        public boolean isCloudBackedUp = false;
 
         public MediaItem(String dedupKey, String mediaKey, String filename, long sizeBytes,
                          long quotaBytes, long captureTimestamp, String remoteUrl,
@@ -69,6 +73,11 @@ public class StorageScanner {
             this.latitude = latitude;
             this.longitude = longitude;
             this.caption = caption != null ? caption : "";
+            this.isCloudBackedUp = remoteUrl != null && !remoteUrl.isEmpty();
+        }
+
+        public boolean isTrashed() {
+            return trashTimestamp > 0;
         }
     }
 
@@ -86,11 +95,13 @@ public class StorageScanner {
 
     public static final Map<String, String> localPathOverrides = new ConcurrentHashMap<>();
     public static final List<MediaItem> trashedItems = Collections.synchronizedList(new ArrayList<>());
+    public static final List<List<MediaItem>> trashedBatches = Collections.synchronizedList(new ArrayList<>());
     public static volatile boolean failTrashAction = false;
 
     public static void reset() {
         localPathOverrides.clear();
         trashedItems.clear();
+        trashedBatches.clear();
         failTrashAction = false;
     }
 
@@ -105,6 +116,7 @@ public class StorageScanner {
         }
         if ("toTrash".equals(actionId) && items != null) {
             trashedItems.addAll(items);
+            trashedBatches.add(new ArrayList<>(items));
             return new ActionResult(true, items.size(), "OK");
         }
         return new ActionResult(false, 0, "Unsupported action: " + actionId);

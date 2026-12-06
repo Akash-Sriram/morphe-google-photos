@@ -61,6 +61,8 @@ import java.util.regex.Pattern;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.diagnostics.DiagnosticRedactor;
+import app.morphe.extension.shared.requests.TrustedGoogleMedia;
 
 /**
  * Universal Google Photos account avatar bridge:
@@ -994,17 +996,15 @@ public final class GooglePhotosAccountAvatar {
         } finally { conn.disconnect(); }
 
         String json = sb.toString();
-        Logger.printDebug(() -> "userinfo JSON: " + json);
+        Logger.printDebug(() -> "userinfo response: " + DiagnosticRedactor.sanitize(json));
         String pictureUrl = new JSONObject(json).optString("picture", null);
-        Logger.printDebug(() -> "pictureUrl: " + pictureUrl);
+        Logger.printDebug(() -> "pictureUrl length: " + (pictureUrl != null ? pictureUrl.length() : 0));
         if (pictureUrl == null || pictureUrl.isEmpty() || isDefaultAvatarUrl(pictureUrl)) {
-            Logger.printDebug(() -> "Skipping default or empty picture URL: " + pictureUrl);
+            Logger.printDebug(() -> "Skipping default or empty picture URL");
             return null;
         }
 
-        HttpURLConnection imgConn = (HttpURLConnection) new URL(pictureUrl).openConnection();
-        imgConn.setConnectTimeout(10000);
-        imgConn.setReadTimeout(10000);
+        HttpURLConnection imgConn = TrustedGoogleMedia.open(pictureUrl, null);
         try (InputStream in = imgConn.getInputStream()) {
             Bitmap raw = BitmapFactory.decodeStream(in);
             Logger.printDebug(() -> "Downloaded raw bitmap: " + (raw != null ? (raw.getWidth() + "x" + raw.getHeight()) : "null"));

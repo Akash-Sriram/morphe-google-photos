@@ -4,7 +4,16 @@ repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 test_classes=$(mktemp -d "${TMPDIR:-/tmp}/morphe-security-tests.XXXXXX")
 trap 'rm -rf "$test_classes"' EXIT HUP INT TERM
 source_dir="$repo_dir/extensions/shared/library/src/main/java/app/morphe/extension/shared"
-javac --release 17 -Xlint:all,-serial -d "$test_classes" \
+shim_dir="$repo_dir/tests/toolkit/shims"
+javac --release 17 -Xlint:all,-serial,-rawtypes,-unchecked -d "$test_classes" \
+    "$shim_dir/androidx/annotation/Nullable.java" \
+    "$shim_dir/android/os/Build.java" \
+    "$shim_dir/app/morphe/extension/shared/Logger.java" \
+    "$source_dir/TrieSearch.java" \
+    "$source_dir/ByteTrieSearch.java" \
+    "$source_dir/StringTrieSearch.java" \
+    "$source_dir/patches/CdnAssetDownloader.java" \
+    "$source_dir/requests/Route.java" \
     "$source_dir/requests/TrustedGoogleMedia.java" \
     "$source_dir/requests/DynamicLinkRedirectResolver.java" \
     "$source_dir/requests/ExportSafety.java" \

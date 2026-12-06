@@ -30,10 +30,10 @@ import java.util.List;
 import java.util.Locale;
 
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
 import app.morphe.extension.shared.settings.MorpheSettingsScreen;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 
 /**
  * Full-screen (phone) / adaptive (tablet) OLED/Light Material 3 Queue & Status Viewer

@@ -55,7 +55,10 @@ public final class BugFinder {
             "TimelineSqlRewriter.java",
             "FloatingTabBarHelper.java",
             "DiagnosticRedactor.java",
-            "AllFilesPermission.java"
+            "AllFilesPermission.java",
+            "SessionLogManager.java",
+            "StoryFontResolver.java",
+            "PhotosModelSeeder.java"
     ));
 
     private static final List<String> findings = new ArrayList<>();
@@ -128,9 +131,8 @@ public final class BugFinder {
 
                     @Override
                     public Void visitClass(ClassTree node, ContextState state) {
-                        boolean hasPermSuppress = hasSuppressLint(node.getModifiers(), "MissingPermission")
-                                || hasSuppressLint(node.getModifiers(), "NewApi");
-                        return super.visitClass(node, state.withSuppress(hasPermSuppress));
+                        boolean hasNewApiSuppress = hasSuppressLint(node.getModifiers(), "NewApi");
+                        return super.visitClass(node, state.withSuppress(state.suppressNewApi || hasNewApiSuppress));
                     }
 
                     @Override
@@ -145,23 +147,38 @@ public final class BugFinder {
                     @Override
                     public Void visitIf(IfTree node, ContextState state) {
                         String cond = node.getCondition().toString();
-                        boolean sdkGuard = cond.contains("SDK_INT");
+                        boolean hasPositiveSdk30 = cond.contains("SDK_INT >= 30") || cond.contains("SDK_INT >= Build.VERSION_CODES.R") || cond.contains("SDK_INT > 29");
+                        boolean hasNegativeSdk30 = cond.contains("SDK_INT < 30") || cond.contains("SDK_INT < Build.VERSION_CODES.R") || cond.contains("SDK_INT <= 29");
+                        boolean hasPositiveTiramisu = cond.contains("SDK_INT >= 33") || cond.contains("SDK_INT >= Build.VERSION_CODES.TIRAMISU") || cond.contains("SDK_INT > 32");
+                        boolean hasNegativeTiramisu = cond.contains("SDK_INT < 33") || cond.contains("SDK_INT < Build.VERSION_CODES.TIRAMISU") || cond.contains("SDK_INT <= 32");
+                        boolean genericSdk = cond.contains("SDK_INT") && !hasPositiveSdk30 && !hasNegativeSdk30 && !hasPositiveTiramisu && !hasNegativeTiramisu;
                         scan(node.getCondition(), state);
-                        scan(node.getThenStatement(), sdkGuard ? state.withSdkGuard(true) : state);
+                        boolean thenSdk30 = state.insideSdk30Guard || hasPositiveSdk30 || genericSdk;
+                        boolean elseSdk30 = state.insideSdk30Guard || hasNegativeSdk30;
+                        boolean thenLegacyRecv = state.insideLegacyRecvGuard || hasNegativeTiramisu;
+                        boolean elseLegacyRecv = state.insideLegacyRecvGuard || hasPositiveTiramisu || genericSdk;
+                        scan(node.getThenStatement(), state.withGuards(thenSdk30, thenLegacyRecv));
                         if (node.getElseStatement() != null) {
-                            scan(node.getElseStatement(), state);
+                            scan(node.getElseStatement(), state.withGuards(elseSdk30, elseLegacyRecv));
                         }
                         return null;
                     }
 
                     @Override
                     public Void visitBinary(BinaryTree node, ContextState state) {
-                        // Track ternary/short-circuit SDK_INT guard (e.g. SDK_INT < R || isExternalStorageManager())
-                        String s = node.toString();
-                        if (s.contains("SDK_INT")) {
-                            return super.visitBinary(node, state.withSdkGuard(true));
+                        // Guard applies to RHS only when LHS checks SDK_INT with short-circuit && (>=) or || (<)
+                        String lhs = node.getLeftOperand().toString();
+                        boolean lhsPositiveGuard = node.getKind() == com.sun.source.tree.Tree.Kind.CONDITIONAL_AND
+                                && (lhs.contains("SDK_INT >= 30") || lhs.contains("SDK_INT >= Build.VERSION_CODES.R") || lhs.contains("SDK_INT >= 33") || lhs.contains("SDK_INT >= Build.VERSION_CODES.TIRAMISU") || lhs.contains("SDK_INT"));
+                        boolean lhsNegativeGuard = node.getKind() == com.sun.source.tree.Tree.Kind.CONDITIONAL_OR
+                                && (lhs.contains("SDK_INT < 30") || lhs.contains("SDK_INT < Build.VERSION_CODES.R") || lhs.contains("SDK_INT < 33") || lhs.contains("SDK_INT < Build.VERSION_CODES.TIRAMISU"));
+                        scan(node.getLeftOperand(), state);
+                        if (lhsPositiveGuard || lhsNegativeGuard) {
+                            scan(node.getRightOperand(), state.withSdkGuard(true));
+                        } else {
+                            scan(node.getRightOperand(), state);
                         }
-                        return super.visitBinary(node, state);
+                        return null;
                     }
 
                     @Override
@@ -179,9 +196,9 @@ public final class BugFinder {
 
                         // 3. Unguarded API 30 Environment.isExternalStorageManager()
                         if ((sel.endsWith(".isExternalStorageManager") || sel.equals("isExternalStorageManager"))
-                                && !state.insideSdkGuard && !state.suppressNewApi) {
+                                && !state.insideSdk30Guard && !state.suppressNewApi) {
                             report("UNGUARDED_API_30", rel, line,
-                                    "Environment.isExternalStorageManager() without Build.VERSION.SDK_INT guard");
+                                    "Environment.isExternalStorageManager() without Build.VERSION.SDK_INT >= R guard");
                         }
 
                         // 4. DefaultLocale zero-arg toLowerCase()/toUpperCase() in critical classes
@@ -192,20 +209,21 @@ public final class BugFinder {
                                     "Zero-arg case conversion without Locale.ROOT in critical class: " + sel);
                         }
 
-                        // 5. Android 14+ non-sticky registerReceiver without flag or SDK guard
-                        if (sel.endsWith(".registerReceiver") && node.getArguments().size() == 2) {
+                        // 5. Android 14+ non-sticky registerReceiver without flag or pre-Tiramisu guard
+                        if ((sel.endsWith(".registerReceiver") || sel.equals("registerReceiver"))
+                                && (node.getArguments().size() == 2 || node.getArguments().size() == 4)) {
                             ExpressionTree firstArg = node.getArguments().get(0);
                             boolean isNullReceiver = firstArg instanceof LiteralTree
                                     && ((LiteralTree) firstArg).getValue() == null;
-                            if (!isNullReceiver && !state.insideSdkGuard && !state.suppressRecv) {
+                            if (!isNullReceiver && !state.insideLegacyRecvGuard && !state.suppressRecv) {
                                 report("UNSAFE_REGISTER_RECEIVER", rel, line,
-                                        "2-arg registerReceiver without SDK_INT >= TIRAMISU or RECEIVER_NOT_EXPORTED flag");
+                                        "registerReceiver without pre-TIRAMISU guard or RECEIVER_NOT_EXPORTED flag");
                             }
                         }
 
                         return super.visitMethodInvocation(node, state);
                     }
-                }.scan(cu, new ContextState(false, false, false));
+                }.scan(cu, new ContextState(false, false, false, false));
             }
         }
     }
@@ -217,26 +235,34 @@ public final class BugFinder {
     }
 
     private static final class ContextState {
-        final boolean insideSdkGuard;
+        final boolean insideSdk30Guard;
+        final boolean insideLegacyRecvGuard;
         final boolean suppressNewApi;
         final boolean suppressRecv;
 
-        ContextState(boolean insideSdkGuard, boolean suppressNewApi, boolean suppressRecv) {
-            this.insideSdkGuard = insideSdkGuard;
+        ContextState(boolean insideSdk30Guard, boolean insideLegacyRecvGuard, boolean suppressNewApi, boolean suppressRecv) {
+            this.insideSdk30Guard = insideSdk30Guard;
+            this.insideLegacyRecvGuard = insideLegacyRecvGuard;
             this.suppressNewApi = suppressNewApi;
             this.suppressRecv = suppressRecv;
         }
 
         ContextState withSdkGuard(boolean v) {
-            return v == insideSdkGuard ? this : new ContextState(v, suppressNewApi, suppressRecv);
+            return (v == insideSdk30Guard && v == insideLegacyRecvGuard)
+                    ? this : new ContextState(v, v, suppressNewApi, suppressRecv);
+        }
+
+        ContextState withGuards(boolean sdk30, boolean legacyRecv) {
+            return (sdk30 == insideSdk30Guard && legacyRecv == insideLegacyRecvGuard)
+                    ? this : new ContextState(sdk30, legacyRecv, suppressNewApi, suppressRecv);
         }
 
         ContextState withSuppress(boolean v) {
-            return v == suppressNewApi ? this : new ContextState(insideSdkGuard, v, suppressRecv);
+            return v == suppressNewApi ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, v, suppressRecv);
         }
 
         ContextState withRecvSuppress(boolean v) {
-            return v == suppressRecv ? this : new ContextState(insideSdkGuard, suppressNewApi, v);
+            return v == suppressRecv ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, suppressNewApi, v);
         }
     }
 

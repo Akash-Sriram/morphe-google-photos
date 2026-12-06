@@ -996,7 +996,7 @@ fun MutableMethod.returnEarly(value: Long) {
  */
 fun MutableMethod.returnEarly(value: Float) {
     check(returnType.first() == 'F') { RETURN_TYPE_MISMATCH }
-    overrideReturnValue(value.toString(), false)
+    overrideReturnValue("0x" + Integer.toHexString(java.lang.Float.floatToRawIntBits(value)), false)
 }
 
 /**
@@ -1121,7 +1121,7 @@ fun MutableMethod.returnLate(value: Long) {
  */
 fun MutableMethod.returnLate(value: Float) {
     check(returnType.first() == 'F') { RETURN_TYPE_MISMATCH }
-    overrideReturnValue(value.toString(), true)
+    overrideReturnValue("0x" + Integer.toHexString(java.lang.Float.floatToRawIntBits(value)), true)
 }
 
 /**
@@ -1238,6 +1238,7 @@ private fun MutableMethod.overrideReturnValue(value: String, returnLate: Boolean
  * Remove the given AccessFlags from the field.
  */
 internal fun MutableField.removeFlags(vararg flags: AccessFlags) {
+    if (flags.isEmpty()) return
     val bitField = flags.map { it.value }.reduce { acc, flag -> acc or flag }
     this.accessFlags = this.accessFlags and bitField.inv()
 }
@@ -1277,8 +1278,10 @@ internal fun BytecodePatchContext.addStaticFieldToExtension(
 }
 
 context(patchContext: BytecodePatchContext)
-internal fun setExtensionIsPatchIncluded(patchExtensionClassType: String) = with(patchContext) {
-    val methodName = "isPatchIncluded"
+internal fun setExtensionIsPatchIncluded(
+    patchExtensionClassType: String,
+    methodName: String = "isPatchIncluded",
+) = with(patchContext) {
     val returnType = "Z"
 
     val fingerprint = Fingerprint(

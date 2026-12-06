@@ -2079,7 +2079,10 @@
           else {
               text = '';
           }
-          return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+          if (text.startsWith("'") || /^[\s\u00A0]*[=+@-]/.test(text)) {
+              text = "'" + text;
+          }
+          return /[",\r\n']/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
       }
       async executeWithConcurrency(apiMethod, operationSize, itemsArray, ...args) {
           const promisePool = new Set();
@@ -3604,7 +3607,7 @@
   function insertUi() {
       // For inserting HTML to work with Trusted Types
       const win = window;
-      if (win.trustedTypes?.createPolicy) {
+      if (win.trustedTypes?.createPolicy && !win.trustedTypes.defaultPolicy) {
           win.trustedTypes.createPolicy('default', {
               createHTML: (s) => s,
           });

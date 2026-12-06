@@ -15,12 +15,14 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 
 public final class StoryFontResolver {
+    public static boolean isPatchIncluded() { return false; }
     private static final String TAG = "StoryFontResolver";
     private static final String FONTS_SUBDIR = "fonts";
 
@@ -209,7 +211,7 @@ public final class StoryFontResolver {
 
             String targetFilename = null;
             if (fontName != null) {
-                String lower = fontName.toLowerCase();
+                String lower = fontName.toLowerCase(Locale.ROOT);
                 if (lower.contains("google sans") || lower.contains("googlesans") || lower.contains("google-sans") || lower.contains("product sans")) {
                     if (lower.contains("display")) {
                         targetFilename = (weight >= 600) ? "Google_Sans_Display_Bold.ttf" : "Google_Sans_Display_Regular.ttf";
@@ -318,7 +320,7 @@ public final class StoryFontResolver {
             String typeName = context.getResources().getResourceTypeName(resId);
             if (!"font".equals(typeName)) return null;
 
-            String lower = entryName.toLowerCase();
+            String lower = entryName.toLowerCase(Locale.ROOT);
             String targetFilename = resolveFilenameFromQuery(lower, style);
 
             if (targetFilename != null) {
@@ -357,7 +359,7 @@ public final class StoryFontResolver {
                 if (req == null) continue;
                 String query = extractQuery(req);
                 if (query == null) continue;
-                String lower = query.toLowerCase();
+                String lower = query.toLowerCase(Locale.ROOT);
                 if (lower.contains("google sans") || lower.contains("googlesans") || lower.contains("google-sans")) {
                     String targetFilename = resolveFilenameFromQuery(lower, style);
                     Typeface tf = getOrLoadTypeface(context, targetFilename);
@@ -382,7 +384,7 @@ public final class StoryFontResolver {
      */
     public static Typeface resolveTypeface(String familyName, int style) {
         if (familyName != null) {
-            String lower = familyName.toLowerCase();
+            String lower = familyName.toLowerCase(Locale.ROOT);
 
             // Explicit Google Sans / Product Sans only
             if (lower.contains("google-sans") || lower.contains("google sans") || lower.contains("googlesans") || lower.contains("product sans")) {
@@ -571,7 +573,7 @@ public final class StoryFontResolver {
             return Uri.parse(SYSTEM_FALLBACK_ROBOTO);
         }
 
-        String lower = query.toLowerCase();
+        String lower = query.toLowerCase(Locale.ROOT);
         boolean isItalic = lower.contains("italic") || lower.contains("italic=1") || lower.contains("i=1");
         boolean isSerif = lower.contains("serif");
 
@@ -774,7 +776,7 @@ public final class StoryFontResolver {
     }
 
     private static Uri fallbackForQuery(String query) {
-        if (query != null && query.toLowerCase().contains("serif")) {
+        if (query != null && query.toLowerCase(Locale.ROOT).contains("serif")) {
             return Uri.parse(SYSTEM_FALLBACK_NOTO_SERIF);
         }
         return Uri.parse(SYSTEM_FALLBACK_ROBOTO);

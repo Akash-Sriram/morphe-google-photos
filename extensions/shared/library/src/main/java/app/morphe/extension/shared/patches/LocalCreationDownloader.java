@@ -74,6 +74,8 @@ import java.util.regex.Pattern;
  * suppressed/hidden (matching official behavior), even if the local file is deleted later.
  */
 public class LocalCreationDownloader {
+    public static boolean isPatchIncluded() { return false; }
+    public static boolean isDcimControlIncluded() { return false; }
     public static final String ACTION_CLEAR_SAVED_MEMORIES = "app.morphe.action.CLEAR_SAVED_MEMORIES";
     private static final String TAG = "LocalCreationDownloader";
     private static final String PREFS_NAME = "morphe_saved_creations";

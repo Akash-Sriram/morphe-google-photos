@@ -19,9 +19,11 @@ $src_dir/patches/toolkit/ThermalGovernor.java
 $src_dir/patches/toolkit/ToolkitBatchPlanner.java
 $src_dir/patches/toolkit/ExportSessionLedger.java
 $src_dir/patches/toolkit/MediaExportEngine.java
+$src_dir/patches/toolkit/similarity/ImageSimilarityEngine.java
 $repo_dir/tests/toolkit/FlagsAndSeederTest.java
 $repo_dir/tests/toolkit/ExportLedgerTest.java
 $repo_dir/tests/toolkit/ExportEngineTest.java
+$repo_dir/tests/toolkit/GovernorAndSimilarityTest.java
 EOF
 
 javac --release 17 -Xlint:all,-serial,-processing,-deprecation -d "$test_classes" @"$test_classes/sources.list"
@@ -30,3 +32,4 @@ cd "$repo_dir"
 java -cp "$test_classes" FlagsAndSeederTest
 java -cp "$test_classes" ExportLedgerTest
 java -cp "$test_classes" ExportEngineTest
+java -cp "$test_classes" GovernorAndSimilarityTest

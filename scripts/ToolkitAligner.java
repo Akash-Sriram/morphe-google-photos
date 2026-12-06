@@ -384,6 +384,7 @@ public class ToolkitAligner {
         }
 
         // 8. CoreMediaLoader & FeaturesRequest
+        boolean foundCoreLoader = false;
         for (ClassDef cd : classList) {
             if (cd.getType().length() > 8) continue;
             for (Method m : cd.getMethods()) {
@@ -418,11 +419,12 @@ public class ToolkitAligner {
                                 break;
                             }
                         }
+                        foundCoreLoader = true;
                         break;
                     }
                 }
             }
-            if (!"yrq".equals(res.coreMediaLoaderClass) && !"yul".equals(res.coreMediaLoaderClass)) break;
+            if (foundCoreLoader) break;
         }
 
         // 9. DedupKeyFeature & RemoteMediaKeyFeature
@@ -742,6 +744,7 @@ public class ToolkitAligner {
         }
 
         if (retrieverClass != null && retrieverMethod != null) {
+            boolean foundGlide = false;
             for (ClassDef cd : classList) {
                 if (cd.getType().equals(retrieverClass)) continue;
                 for (Method m : cd.getMethods()) {
@@ -758,17 +761,18 @@ public class ToolkitAligner {
                                     MethodReference mr = (MethodReference) ref;
                                     if (mr.getDefiningClass().equals(retrieverClass) && mr.getName().equals(retrieverMethod)) {
                                         res.glideSingletonClass = simpleClassName(cd.getType());
+                                        foundGlide = true;
                                         break;
                                     }
                                 }
                             }
                         }
                     }
-                    if (res.glideSingletonClass != null && !res.glideSingletonClass.equals("mdm") || (res.glideSingletonClass != null && cd.getType().equals("Lmdm;"))) {
+                    if (foundGlide) {
                         break;
                     }
                 }
-                if (res.glideSingletonClass != null && !res.glideSingletonClass.equals("mdm")) break;
+                if (foundGlide) break;
             }
         }
 

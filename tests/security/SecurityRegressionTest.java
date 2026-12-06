@@ -1,4 +1,9 @@
+import app.morphe.extension.shared.ByteTrieSearch;
+import app.morphe.extension.shared.StringTrieSearch;
+import app.morphe.extension.shared.patches.CdnAssetDownloader;
 import app.morphe.extension.shared.requests.DynamicLinkRedirectResolver;
+import app.morphe.extension.shared.requests.ExportSafety;
+import app.morphe.extension.shared.requests.Route;
 import app.morphe.extension.shared.requests.TrustedGoogleMedia;
 import app.morphe.extension.shared.diagnostics.DiagnosticRedactor;
 
@@ -202,6 +207,126 @@ public final class SecurityRegressionTest {
         before = opened.size();
         check(DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/not-found") == null, "Non-redirect should return null");
         check(opened.get(before).disconnected, "Non-redirect connection leaked");
+
+        // Additional TrustedGoogleMedia checks: preAttachToken, rangeStart, 301/307/308, lh3.google.com, bare googleusercontent.com, DownloadException.reason
+        check(TrustedGoogleMedia.isMediaUrl("https://lh3.google.com/media"), "lh3.google.com should be trusted");
+        check(TrustedGoogleMedia.isMediaUrl("https://googleusercontent.com/media"), "bare googleusercontent.com should be trusted");
+
+        HttpURLConnection preAuthConn = TrustedGoogleMedia.open("https://lh3.googleusercontent.com/private", "pre-secret", 4096L, true);
+        check("Bearer pre-secret".equals(preAuthConn.getRequestProperty("Authorization")), "preAttachToken must send auth on first request");
+        check("bytes=4096-".equals(preAuthConn.getRequestProperty("Range")), "rangeStart > 0 must send Range header");
+        preAuthConn.disconnect();
+
+        try {
+            TrustedGoogleMedia.open("https://evil.invalid/x", "s");
+            throw new AssertionError("Should throw DownloadException");
+        } catch (TrustedGoogleMedia.DownloadException de) {
+            check(de.reason == TrustedGoogleMedia.Reason.UNTRUSTED_HOST, "Expected UNTRUSTED_HOST reason");
+        }
+
+        // Additional DynamicLinkRedirectResolver checks: photos.sandbox.google.com, goo.gl hop, :80 vs :8080, %ZZ, MAX_REDIRECTS=5
+        check("https://photos.sandbox.google.com/share/S1".equals(
+                DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/?link=https%3A%2F%2Fphotos.sandbox.google.com%2Fshare%2FS1")),
+                "photos.sandbox.google.com target must be accepted");
+        check(DynamicLinkRedirectResolver.resolve("https://photos.app.goo.gl/?link=%ZZ") == null,
+                "Malformed %ZZ in ?link= must fail safely");
+        check(DynamicLinkRedirectResolver.resolve("http://photos.app.goo.gl:8080/abc") == null,
+                "Non-80 HTTP port on shortlink must be rejected");
+
+        redirect = "https://goo.gl/hop1";
+        String firstHop = DynamicLinkRedirectResolver.resolve("http://photos.app.goo.gl:80/redirect");
+        check(firstHop == null, "6+ goo.gl redirect hops must hit MAX_REDIRECTS=5 limit and return null");
+
+        // Additional DiagnosticRedactor checks: JWT, /sdcard/, /data/, /mnt/, Basic, tokens, 32KiB truncation
+        for (String extraSecret : new String[]{
+                "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJwcml2YXRlLXNlY3JldCJ9.sig_private_secret",
+                "/sdcard/DCIM/private-secret.jpg",
+                "/data/user/0/private-secret/file",
+                "/mnt/vendor/private-secret",
+                "Basic cHJpdmF0ZS1zZWNyZXQ=",
+                "auth_token=private-secret",
+                "id_token=private-secret",
+                "api_key=private-secret",
+                "SAPISID=private-secret",
+                "HSID=private-secret",
+                "SSID=private-secret"}) {
+            check(!DiagnosticRedactor.sanitize(extraSecret).contains("private-secret")
+                    && !DiagnosticRedactor.sanitize(extraSecret).contains("cHJpdmF0ZS1zZWNyZXQ"),
+                    "Extra sensitive pattern survived: " + extraSecret);
+        }
+        String huge = "ok ".repeat(15000);
+        String truncated = DiagnosticRedactor.sanitize(huge);
+        check(truncated.endsWith(" [TRUNCATED]") && truncated.length() <= 32785,
+                "DiagnosticRedactor must truncate >32768 chars");
+
+        // Additional ExportSafety checks: null, quotes, leading dots, backslashes, >150 no-ext, same-category MIME
+        check("".equals(ExportSafety.csvCell(null)), "csvCell(null) must return empty string");
+        check("\"''abc\"".equals(ExportSafety.csvCell("'abc")), "csvCell must double leading apostrophe");
+        check("\"a\"\"b\"".equals(ExportSafety.csvCell("a\"b")), "csvCell must escape quotes");
+        check("photo.jpg".equals(ExportSafety.filename(null)), "filename(null) must fallback to photo.jpg");
+        String dotName = ExportSafety.filename("...a\\b\u0001c");
+        check(!dotName.startsWith(".") && !dotName.contains("\\") && !dotName.contains("\u0001"),
+                "filename must strip leading dots, backslashes, and control chars");
+        check(ExportSafety.filename("x".repeat(200)).length() == 150,
+                "Long filename without extension must clamp to 150 chars");
+        check("image/webp".equals(ExportSafety.resolveMimeType("photo.jpg", "image/webp")),
+                "Same-category MIME override should preserve image/webp");
+
+        // Route compilation & validation
+        Route route = new Route(Route.Method.POST, "/v1/{account}/items/{item}");
+        Route.CompiledRoute compiled = route.compile("acct1", "item2");
+        check("/v1/acct1/items/item2".equals(compiled.getCompiledRoute()) && compiled.getMethod() == Route.Method.POST,
+                "Route.compile substitution failed");
+        boolean threwMismatch = false;
+        try { new Route(Route.Method.GET, "/bad/{unclosed"); } catch (IllegalArgumentException expected) { threwMismatch = true; }
+        check(threwMismatch, "Route must reject mismatched braces");
+        boolean threwCount = false;
+        try { route.compile("onlyOne"); } catch (IllegalArgumentException expected) { threwCount = true; }
+        check(threwCount, "Route.compile must reject wrong param count");
+
+        // StringTrieSearch & ByteTrieSearch
+        StringTrieSearch strTrie = new StringTrieSearch("foobar", "football", "feet");
+        check(strTrie.matches("my football game") && !strTrie.matches("unrelated"),
+                "StringTrieSearch compressed leaf matching failed");
+        List<Integer> matchIndices = new ArrayList<>();
+        strTrie.addPattern("needle", (text, start, len, param) -> {
+            matchIndices.add(start);
+            return false; // continue searching
+        });
+        check(!strTrie.matches("needle and needle", "tag") && matchIndices.size() == 2,
+                "TrieSearch callback return false should collect all matches");
+
+        ByteTrieSearch byteTrie = new ByteTrieSearch(ByteTrieSearch.convertStringsToBytes("alpha", "beta"));
+        check(byteTrie.matches("xx_beta_yy".getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                "ByteTrieSearch failed on ASCII bytes");
+
+        // CdnAssetDownloader URL & redirect validation + ya29 OAuth redaction
+        check(CdnAssetDownloader.isTrustedCdnUrl("https://edgedl.me.gvt1.com/edgedl/photos/model.tflite"),
+                "gvt1 CDN host should be trusted");
+        check(CdnAssetDownloader.isTrustedCdnUrl("https://fonts.gstatic.com/s/a/font.ttf"),
+                "gstatic CDN host should be trusted");
+        for (String badCdn : new String[]{
+                null, "", "http://www.gstatic.com/a.bin", "https://gstatic.com.evil.invalid/a.bin",
+                "https://user@www.gstatic.com/a.bin", "https://www.gstatic.com:8443/a.bin", "https://evil.invalid/a.bin"}) {
+            before = opened.size();
+            check(!CdnAssetDownloader.isTrustedCdnUrl(badCdn), "Rejected unsafe CDN URL: " + badCdn);
+            java.io.File dummyOut = java.io.File.createTempFile("cdn_bad_", ".bin");
+            dummyOut.delete();
+            check(!CdnAssetDownloader.download(badCdn, dummyOut, 1, null),
+                    "CdnAssetDownloader.download must reject unsafe URL: " + badCdn);
+            check(opened.size() == before, "CdnAssetDownloader connected to unsafe URL: " + badCdn);
+        }
+        redirect = "http://www.gstatic.com/downgrade.bin";
+        before = opened.size();
+        java.io.File downgradeOut = java.io.File.createTempFile("cdn_red_", ".bin");
+        downgradeOut.delete();
+        check(!CdnAssetDownloader.download("https://www.gstatic.com/redirect", downgradeOut, 1, null),
+                "CdnAssetDownloader must reject HTTP downgrade redirect");
+        check(opened.size() == before + 1 && opened.get(before).disconnected,
+                "CdnAssetDownloader redirect connection must disconnect cleanly");
+
+        check(!DiagnosticRedactor.sanitize("token ya29.a0AfH6SMC_1234567890ABCDEFGHIJKL").contains("ya29."),
+                "Bare ya29 OAuth2 token must be redacted");
 
         System.out.println("Passed " + checks + " security checks (no network).");
     }

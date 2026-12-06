@@ -1,48 +1,42 @@
 package app.morphe.patches.googlephotos.misc.flags
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
-import app.morphe.patcher.patch.bytecodePatch
-import app.morphe.patches.shared.compat.AppCompatibilities
-import app.morphe.util.returnEarly
-
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resource.hasResourceId
 import app.morphe.patcher.resource.resourceId
+import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
+import app.morphe.patches.shared.compat.AppCompatibilities
+import app.morphe.patches.shared.misc.mapping.resourceMappingPatch
+import app.morphe.util.returnEarly
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
-import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import java.util.logging.Logger
-import app.morphe.patches.googlephotos.misc.backup.dcimAndBackupControlPatch
-import app.morphe.patches.googlephotos.misc.engine.mediaEngineAndAIFixesPatch
-import app.morphe.patches.googlephotos.misc.features.spoofFeaturesPatch
 
 @Suppress("unused")
-val phenotypeFlagManagerPatch = bytecodePatch(
-    name = "Morphe Core",
-    description = "The Morphe core engine: adds an in-app Morphe Settings panel with flag manager, toolkit, " +
-        "backup & storage controls (DCIM folder management, Upload photos only toggle, timeline folder " +
-        "customization), Pixel feature & backup spoofing (Pixel XL / Pixel 5 profiles), and media engine & AI " +
-        "fixes (model download bypass, font loading, memory carousel). Required for standard Morphe builds.",
+val settingsPatch = bytecodePatch(
+    name = "Morphe settings",
+    description = "Adds the in-app Morphe Settings hub inside Google Photos Settings, " +
+        "including diagnostics, session logs, and shared settings screens for other Morphe patches.",
     default = true,
 ) {
     compatibleWith(AppCompatibilities.GOOGLE_PHOTOS)
-    dependsOn(dcimAndBackupControlPatch)
-    dependsOn(mediaEngineAndAIFixesPatch)
-    dependsOn(spoofFeaturesPatch)
-    dependsOn(toolkitBindingsPatch)
+    dependsOn(
+        sharedExtensionPatch,
+        resourceMappingPatch,
+    )
 
     execute {
         SettingsActivityV2OnCreateFingerprint.method.addInstruction(
             0,
-            "invoke-static {p0}, Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;->injectSettingsCardBoth(Landroid/app/Activity;)V"
+            "invoke-static {p0}, Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;->injectSettingsCardBoth(Landroid/app/Activity;)V",
         )
-
 
         // Resolve resource IDs at patch time (eliminating hardcoded ->r:L and hex literals)
         val internalStrId = if (hasResourceId(ResourceType.STRING, "photos_settings_internal")) {
@@ -123,7 +117,7 @@ val phenotypeFlagManagerPatch = bytecodePatch(
                         val op = instructions[i].opcode
                         if (op == Opcode.IF_EQZ || op == Opcode.IF_NEZ) {
                             menuBuilderMethod.replaceInstruction(i, "nop")
-                            Logger.getLogger("PhenotypeFlagManagerPatch").info(
+                            Logger.getLogger("SettingsPatch").info(
                                 "Bound Settings menu item ($internalItemFieldRef in ${menuBuilderMethod.definingClass}->${menuBuilderMethod.name})",
                             )
                             break
@@ -132,7 +126,6 @@ val phenotypeFlagManagerPatch = bytecodePatch(
                 }
             }
         }
-
 
         // 2. Intercept Compose stringResource to display "Morphe" for the 7th settings item
         val stringMethod = StringResourceResolverFingerprint.methodOrNull
@@ -146,7 +139,7 @@ val phenotypeFlagManagerPatch = bytecodePatch(
                 return-object v0
                 :cond_morphe_str
                 nop
-                """.trimIndent()
+                """.trimIndent(),
             )
         }
 
@@ -158,7 +151,7 @@ val phenotypeFlagManagerPatch = bytecodePatch(
                 """
                 invoke-static {p0}, Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;->hookInternalActivity(Landroid/app/Activity;)V
                 return-void
-                """.trimIndent()
+                """.trimIndent(),
             )
         }
 
@@ -166,51 +159,8 @@ val phenotypeFlagManagerPatch = bytecodePatch(
         if (PhotosAboutSettingsActivityV2OnCreateFingerprint.methodOrNull != null) {
             PhotosAboutSettingsActivityV2OnCreateFingerprint.method.addInstruction(
                 0,
-                "invoke-static {p0}, Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;->hookAboutActivity(Landroid/app/Activity;)V"
+                "invoke-static {p0}, Lapp/morphe/extension/shared/patches/PhenotypeFlagManager;->hookAboutActivity(Landroid/app/Activity;)V",
             )
-        }
-
-        // 5. Hook FloatingTabBarLayout.onMeasure to enable dynamic Floating Menu Bar style switching
-        val layoutClassDef = mutableClassDefBy("Lcom/google/android/apps/photos/tabbar/FloatingTabBarLayout;")
-        val onMeasureMethod = layoutClassDef.methods.firstOrNull { it.name == "onMeasure" }
-        if (onMeasureMethod != null) {
-            val instructions = onMeasureMethod.instructions.toList()
-            var hookIndex = -1
-            var enumType: String? = null
-            var reg: Int? = null
-
-            for (i in instructions.indices) {
-                val instr = instructions[i]
-                if (instr.opcode == Opcode.INVOKE_VIRTUAL || instr.opcode == Opcode.INVOKE_VIRTUAL_RANGE) {
-                    val methodRef = (instr as? ReferenceInstruction)?.reference as? MethodReference ?: continue
-                    if (methodRef.definingClass == "Lcom/google/android/apps/photos/tabbar/FloatingTabBarLayout;" &&
-                        methodRef.parameterTypes.size == 1 &&
-                        methodRef.returnType == "V"
-                    ) {
-                        enumType = methodRef.parameterTypes[0].toString()
-                        for (j in (i - 1) downTo maxOf(0, i - 4)) {
-                            val prevInstr = instructions[j]
-                            if (prevInstr.opcode == Opcode.SGET_OBJECT) {
-                                reg = (prevInstr as OneRegisterInstruction).registerA
-                                hookIndex = i
-                                break
-                            }
-                        }
-                        break
-                    }
-                }
-            }
-
-            if (hookIndex != -1 && enumType != null && reg != null) {
-                onMeasureMethod.addInstructions(
-                    hookIndex,
-                    """
-                        invoke-static { v$reg, p0 }, Lapp/morphe/extension/shared/patches/FloatingTabBarHelper;->getInitialMode(Ljava/lang/Enum;Landroid/view/View;)Ljava/lang/Enum;
-                        move-result-object v$reg
-                        check-cast v$reg, $enumType
-                    """.trimIndent(),
-                )
-            }
         }
     }
 }

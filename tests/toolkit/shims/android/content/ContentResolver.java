@@ -16,14 +16,16 @@ public class ContentResolver {
         public final String uri;
         public final String displayName;
         public final String mimeType;
+        public final String relativePath;
         public volatile int isPending;
         public volatile boolean deleted;
         public volatile byte[] bytes = new byte[0];
 
-        PublishedEntry(String uri, String displayName, String mimeType, int isPending) {
+        PublishedEntry(String uri, String displayName, String mimeType, String relativePath, int isPending) {
             this.uri = uri;
             this.displayName = displayName;
             this.mimeType = mimeType;
+            this.relativePath = relativePath;
             this.isPending = isPending;
         }
     }
@@ -32,6 +34,7 @@ public class ContentResolver {
     public final Map<String, PublishedEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean failNextInsert = false;
     public volatile boolean failNextCommit = false;
+    public volatile int failCommitCount = 0;
     public volatile long writeDelayMsPerChunk = 0L;
     public volatile IOException writeException = null;
 
@@ -43,8 +46,9 @@ public class ContentResolver {
         String uri = url.toString() + "/" + seq.getAndIncrement();
         String name = values.getAsString("_display_name");
         String mime = values.getAsString("mime_type");
+        String relPath = values.getAsString("relative_path");
         Integer pending = values.getAsInteger("is_pending");
-        entries.put(uri, new PublishedEntry(uri, name, mime, pending != null ? pending : 0));
+        entries.put(uri, new PublishedEntry(uri, name, mime, relPath, pending != null ? pending : 0));
         return Uri.parse(uri);
     }
 
@@ -73,6 +77,9 @@ public class ContentResolver {
                     writeException = null;
                     throw ex;
                 }
+                if (writeDelayMsPerChunk > 0L) {
+                    try { Thread.sleep(writeDelayMsPerChunk); } catch (InterruptedException ignored) {}
+                }
                 baos.write(b);
             }
 
@@ -87,6 +94,10 @@ public class ContentResolver {
     public int update(Uri uri, ContentValues values, String where, String[] selectionArgs) {
         if (failNextCommit) {
             failNextCommit = false;
+            return 0;
+        }
+        if (failCommitCount > 0) {
+            failCommitCount--;
             return 0;
         }
         PublishedEntry e = entries.get(uri.toString());

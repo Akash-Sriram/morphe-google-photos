@@ -42,9 +42,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.MaterialVectorDrawable;
-import app.morphe.extension.shared.patches.PhenotypeFlagManager.Theme;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 
 /**
  * Material 3 Diagnostics & Log Viewer Dialog.
@@ -542,6 +542,11 @@ public final class DiagnosticsDialog {
                     break;
                 }
             }
+            if (defaultIndex + 1 < sessions.size()
+                    && !sessions.get(defaultIndex).isCrashed
+                    && sessions.get(defaultIndex + 1).isCrashed) {
+                defaultIndex = defaultIndex + 1;
+            }
 
             activeSession[0] = sessions.get(defaultIndex);
             tvSelectedSession.setText(activeSession[0].getDisplayName());
@@ -930,6 +935,10 @@ public final class DiagnosticsDialog {
                     ? session.crashSummary
                     : "Crash detected in this session";
             bannerText.setText("🚨 " + summary);
+        } else if (session != null && session.isCurrent && SessionLogManager.didLastSessionCrash()) {
+            banner.setVisibility(View.VISIBLE);
+            String summary = SessionLogManager.getLastCrashSummary();
+            bannerText.setText("🚨 " + (summary != null && !summary.isEmpty() ? summary : "Previous session crashed"));
         } else {
             banner.setVisibility(View.GONE);
         }

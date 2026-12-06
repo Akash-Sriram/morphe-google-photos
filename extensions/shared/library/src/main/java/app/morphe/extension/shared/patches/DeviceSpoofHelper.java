@@ -14,6 +14,8 @@ import app.morphe.extension.shared.Utils;
 
 public final class DeviceSpoofHelper {
 
+    public static boolean isPatchIncluded() { return false; }
+
     public static final String PREF_KEY_PROFILE = "morphe_backup_profile";
     public static final String PROFILE_AUTO = "auto";
     public static final String PROFILE_PIXEL_XL = "pixel-xl";
@@ -53,6 +55,9 @@ public final class DeviceSpoofHelper {
     private DeviceSpoofHelper() {}
 
     public static void init(Context context) {
+        if (!isPatchIncluded()) {
+            return;
+        }
         if (context != null) {
             try {
                 SharedPreferences prefs = context.getSharedPreferences("morphe_settings", Context.MODE_PRIVATE);
@@ -115,6 +120,9 @@ public final class DeviceSpoofHelper {
     }
 
     public static boolean isOriginalDevice() {
+        if (!isPatchIncluded()) {
+            return true;
+        }
         return PROFILE_ORIGINAL.equalsIgnoreCase(getSelectedProfile());
     }
 
@@ -281,6 +289,9 @@ public final class DeviceSpoofHelper {
      * Android 12+ devices. Do not rely on it for correctness (see issue #63).
      */
     public static void applyBuildSpoof() {
+        if (!isPatchIncluded()) {
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 31) {
             // On Android 12+ (API 31+), mutating static final fields via reflection is
             // prohibited by ART and throws IllegalAccessException. Identity spoofing is

@@ -34,7 +34,7 @@ if [[ $# -ge 1 && "$1" == *.mpp ]]; then
     MPP_PATH="$1"
     shift
 else
-    MPP_PATH="$(ls -t "$REPO_ROOT"/patches/build/libs/patches-*.mpp 2>/dev/null | head -n 1 || true)"
+    MPP_PATH="$(ls -t "$REPO_ROOT"/patches/build/libs/patches-*.mpp 2>/dev/null | grep -vE -- '-(javadoc|sources)\.mpp$' | head -n 1 || true)"
 fi
 
 if [[ -z "$MPP_PATH" || ! -f "$MPP_PATH" ]]; then
@@ -108,8 +108,8 @@ for apk in "${APKS[@]}"; do
         if grep -Fq "$pattern" "$log_file"; then
             line="$(grep -Fm 1 "$pattern" "$log_file" | sed 's/^INFO: //')"
             echo "  [OK]   $line"
-            # Flag any unresolved null values inside a Bound line
-            if [[ "$pattern" == Bound* ]] && echo "$line" | grep -Eq '(^|[^A-Za-z0-9_])null([^A-Za-z0-9_]|$)'; then
+            # Flag any unresolved null values inside Bound / Guarded lines
+            if echo "$line" | grep -Eq '(^|[^A-Za-z0-9_])null([^A-Za-z0-9_]|$)'; then
                 echo "  [FAIL] Unresolved null binding detected in: $line"
                 apk_fail=1
             fi
@@ -124,6 +124,10 @@ for apk in "${APKS[@]}"; do
         if grep -Fq "Bound PhotosBackupHelper fields" "$log_file"; then
             line="$(grep -Fm 1 "Bound PhotosBackupHelper fields" "$log_file" | sed 's/^INFO: //')"
             echo "  [OK]   $line"
+            if echo "$line" | grep -Eq '(^|[^A-Za-z0-9_])null([^A-Za-z0-9_]|$)'; then
+                echo "  [FAIL] Unresolved null binding detected in: $line"
+                apk_fail=1
+            fi
         else
             echo "  [MISS] Bound PhotosBackupHelper fields (expected on 8.1+)"
             apk_fail=1

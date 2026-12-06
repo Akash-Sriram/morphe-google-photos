@@ -22,6 +22,7 @@ public class Context {
     private final Map<String, SharedPreferences> prefsMap = new ConcurrentHashMap<>();
     private final ConnectivityManager connectivityManager = new ConnectivityManager();
     private final PowerManager powerManager = new PowerManager();
+    public volatile Intent mockStickyBatteryIntent = null;
 
     public Context(File rootDir, File assetsDir) {
         this.rootDir = rootDir;
@@ -50,7 +51,14 @@ public class Context {
         return null;
     }
 
+    public PowerManager getPowerManager() {
+        return powerManager;
+    }
+
     public Intent registerReceiver(BroadcastReceiver r, IntentFilter filter) {
+        if (r == null) {
+            return mockStickyBatteryIntent;
+        }
         return null;
     }
 }
