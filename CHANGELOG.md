@@ -1,3 +1,9 @@
+## [1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.6...v1.20.0-dev.7) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Maps:** remove unnecessary MicroG Location permission prompt and Info Panel map gate ([#113](https://github.com/Akash-Sriram/morphe-google-photos/issues/113)) ([c23fb2a](https://github.com/Akash-Sriram/morphe-google-photos/commit/c23fb2aef4dd47a328506302711afab344255101))
+
 ## [1.20.0-dev.6](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.5...v1.20.0-dev.6) (2026-12-06)
 
 ### ✨ New Features
