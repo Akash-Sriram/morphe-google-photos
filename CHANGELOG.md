@@ -1,3 +1,9 @@
+## [1.20.0-dev.6](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.5...v1.20.0-dev.6) (2026-12-06)
+
+### ✨ New Features
+
+* **Google Photos - Patches:** unbundle Morphe Core, harden security/tests, and add 8.3.0.1035852144 target ([1e95715](https://github.com/Akash-Sriram/morphe-google-photos/commit/1e957151241a92ccf59888ae78292336db7f6040)), closes [#101](https://github.com/Akash-Sriram/morphe-google-photos/issues/101) [#112](https://github.com/Akash-Sriram/morphe-google-photos/issues/112)
+
 ## [1.20.0-dev.5](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.4...v1.20.0-dev.5) (2026-12-05)
 
 ### 🐛 Bug Fixes
