@@ -2,6 +2,7 @@ package app.morphe.patches.googlephotos.misc.gms
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.BytecodePatchContext
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.util.registersUsed
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.returnEarly
@@ -100,7 +101,9 @@ internal fun BytecodePatchContext.applyGmsCoreBackup() {
         val helperClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/backup/PhotosBackupHelper;")
         fun bindBackup(getter: String, value: String?) {
             if (!value.isNullOrEmpty()) {
-                helperClass.methods.firstOrNull { it.name == getter }?.returnEarly(value)
+                val target = helperClass.methods.firstOrNull { it.name == getter }
+                    ?: throw PatchException("PhotosBackupHelper missing getter: $getter")
+                target.returnEarly(value)
             }
         }
         bindBackup("getBoundAccountHandlerClass", handlerIfaceType?.let(toJavaName))
@@ -180,8 +183,9 @@ internal fun BytecodePatchContext.applyGmsCoreBackup() {
                                 "getBoundFoldersFieldName",
                             )
                             getters.forEachIndexed { idx, getter ->
-                                helperClass.methods.firstOrNull { it.name == getter }
-                                    ?.returnEarly(paramFieldNames[idx]!!)
+                                val target = helperClass.methods.firstOrNull { it.name == getter }
+                                    ?: throw PatchException("PhotosBackupHelper missing getter: $getter")
+                                target.returnEarly(paramFieldNames[idx]!!)
                             }
                             Logger.getLogger("GmsCoreBackup").info(
                                 "Bound PhotosBackupHelper fields (class=$checkCastType, fields=${paramFieldNames.joinToString(",")})",

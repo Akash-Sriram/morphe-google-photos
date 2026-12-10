@@ -75,7 +75,9 @@ public final class MediaExportEngine {
 
     private final ArrayDeque<ExportSessionLedger.Entry> largeQueue = new ArrayDeque<>();
     private final ArrayDeque<ExportSessionLedger.Entry> smallQueue = new ArrayDeque<>();
+    private final List<ExportSessionLedger.Entry> awaitingReupload = new ArrayList<>();
     private final List<ExportSessionLedger.Entry> pendingTrashBatch = new ArrayList<>();
+    private final java.util.Set<String> activeManualUploads = new java.util.LinkedHashSet<>();
     private final ArrayDeque<long[]> speedWindow = new ArrayDeque<>();
 
     private final AtomicInteger inFlightCount = new AtomicInteger(0);
@@ -146,6 +148,11 @@ public final class MediaExportEngine {
                                   boolean deleteFromCloudAfter) {
         synchronized (controlLock) {
             stopCurrentRunSync();
+            synchronized (trashLock) {
+                awaitingReupload.clear();
+                pendingTrashBatch.clear();
+                activeManualUploads.clear();
+            }
             ledger.resetNewSession(account, items, deleteFromCloudAfter);
             activePauseReason = "";
             statusBannerNote = "";
@@ -154,12 +161,47 @@ public final class MediaExportEngine {
         }
     }
 
+    /**
+     * Prepares a Safe Offload session for an existing local folder whose stamped files have already
+     * been matched to cloud originals (no downloads required).
+     */
+    public void prepareOffloadFolderSession(StorageScanner.AccountInfo account,
+                                            java.util.Map<StorageScanner.MediaItem, String> matchedPaths) {
+        if (account == null || matchedPaths == null || matchedPaths.isEmpty()) return;
+        List<StorageScanner.MediaItem> items = new ArrayList<>(matchedPaths.keySet());
+        prepareNewSession(account, items, true);
+        for (ExportSessionLedger.Entry e : ledger.getAllEntriesCopy()) {
+            String path = matchedPaths.get(e.item);
+            if (path != null) {
+                e.publishedUri = path;
+                e.bytesDownloaded = e.expectedBytes > 0L ? e.expectedBytes : new File(path).length();
+                e.dedupTagged = true;
+                e.usedThumbFallback = false;
+                e.isTrashed = false;
+                e.status = ExportSessionLedger.ItemStatus.PUBLISHED;
+            }
+        }
+        ledger.markDirty();
+        ledger.save(true);
+    }
+
     public void prepareResumeSession() {
         synchronized (controlLock) {
             if (ledger.state == ExportSessionLedger.SessionState.IDLE) {
                 ledger.loadFromDisk();
             }
-            if (ledger.state == ExportSessionLedger.SessionState.PAUSED) {
+            boolean hasPendingOffload = false;
+            if (ledger.deleteFromCloudAfter) {
+                for (ExportSessionLedger.Entry e : ledger.getAllEntriesCopy()) {
+                    if (e.status == ExportSessionLedger.ItemStatus.PUBLISHED
+                            && !e.isTrashed && !e.usedThumbFallback && e.dedupTagged) {
+                        hasPendingOffload = true;
+                        break;
+                    }
+                }
+            }
+            if (ledger.state == ExportSessionLedger.SessionState.PAUSED
+                    || (ledger.state == ExportSessionLedger.SessionState.COMPLETED && hasPendingOffload)) {
                 ledger.state = ExportSessionLedger.SessionState.RUNNING;
                 ledger.pauseReason = "";
                 activePauseReason = "";
@@ -196,6 +238,7 @@ public final class MediaExportEngine {
         synchronized (queueLock) {
             queueLock.notifyAll();
         }
+        withdrawActiveManualUploads();
         notifyProgress();
     }
 
@@ -210,7 +253,21 @@ public final class MediaExportEngine {
         synchronized (queueLock) {
             queueLock.notifyAll();
         }
+        withdrawActiveManualUploads();
         notifyProgress();
+    }
+
+    private void withdrawActiveManualUploads() {
+        List<String> toCancel;
+        synchronized (trashLock) {
+            if (activeManualUploads.isEmpty()) return;
+            toCancel = new ArrayList<>(activeManualUploads);
+            activeManualUploads.clear();
+        }
+        StorageScanner.AccountInfo account = ledger.toAccountInfo();
+        if (account != null) {
+            ManualBackupScheduler.cancel(appContext, account.accountId, toCancel);
+        }
     }
 
     public void clearSession() {
@@ -281,11 +338,13 @@ public final class MediaExportEngine {
                         unTrashedPublished.add(e);
                     }
                 }
-                // Re-queue verified exports whose cloud trash batch hadn't flushed before an earlier stop.
+                // Re-queue offloadable exports for re-upload verification before cloud trash.
                 if (!unTrashedPublished.isEmpty()) {
                     synchronized (trashLock) {
                         for (ExportSessionLedger.Entry e : unTrashedPublished) {
-                            if (!pendingTrashBatch.contains(e)) pendingTrashBatch.add(e);
+                            if (!awaitingReupload.contains(e) && !pendingTrashBatch.contains(e)) {
+                                awaitingReupload.add(e);
+                            }
                         }
                     }
                 }
@@ -296,6 +355,10 @@ public final class MediaExportEngine {
             }
 
             if (largeQueue.isEmpty() && smallQueue.isEmpty()) {
+                if (ledger.deleteFromCloudAfter) {
+                    verifyAwaitingReuploads();
+                    flushTrashBatch(true);
+                }
                 return finishSessionState();
             }
 
@@ -303,8 +366,13 @@ public final class MediaExportEngine {
             updateDynamicConcurrency();
 
             Thread tickerThread = new Thread(() -> {
+                int ticks = 0;
                 while (runningLoop && !stopRequested) {
                     updateSpeedAndThermals();
+                    if (ledger.deleteFromCloudAfter && (++ticks % 20 == 0)) {
+                        verifyAwaitingReuploads();
+                        flushTrashBatch(false);
+                    }
                     ledger.save(false);
                     notifyProgress();
                     try {
@@ -340,8 +408,11 @@ public final class MediaExportEngine {
                 tickerThread.join(1000L);
             } catch (InterruptedException ignored) {}
 
-            // Flush any remaining verified Safe Offload items before writing final status.
-            flushTrashBatch(true);
+            // Verify any remaining Safe Offload re-uploads and flush confirmed trash batches.
+            if (ledger.deleteFromCloudAfter) {
+                verifyAwaitingReuploads();
+                flushTrashBatch(true);
+            }
             return finishSessionState();
         } finally {
             runningLoop = false;
@@ -573,9 +644,10 @@ public final class MediaExportEngine {
                 entry.dedupTagged = true;
             }
 
-            // 6. Atomic publish to MediaStore / Pictures/GooglePhotos_Export
+            // 6. Atomic publish to MediaStore / Pictures/GooglePhotos_Export (preserving capture time)
             long committedBytes = stageFile.length();
-            String publishedUri = MediaExport.publish(appContext, stageFile, entry.sanitizedFilename, entry.resolvedMime);
+            String publishedUri = MediaExport.publish(
+                    appContext, stageFile, entry.sanitizedFilename, entry.resolvedMime, entry.item.captureTimestamp);
 
             try {
                 stageFile.delete();
@@ -597,7 +669,7 @@ public final class MediaExportEngine {
                     && entry.dedupTagged
                     && committedBytes > 0L
                     && (entry.item.sizeBytes <= 0L || committedBytes >= entry.item.sizeBytes * 0.9)) {
-                enqueueForIncrementalTrash(entry);
+                enqueueForReuploadVerification(entry);
             }
         } catch (Throwable t) {
             if (stopRequested) {
@@ -829,36 +901,96 @@ public final class MediaExportEngine {
         return false;
     }
 
-    private void enqueueForIncrementalTrash(ExportSessionLedger.Entry entry) {
-        List<ExportSessionLedger.Entry> batchToFlush = null;
+    private void enqueueForReuploadVerification(ExportSessionLedger.Entry entry) {
+        boolean shouldCheck = false;
         synchronized (trashLock) {
-            pendingTrashBatch.add(entry);
-            if (pendingTrashBatch.size() >= SAFE_OFFLOAD_BATCH_SIZE) {
-                batchToFlush = new ArrayList<>(pendingTrashBatch);
-                pendingTrashBatch.clear();
+            if (!awaitingReupload.contains(entry)) {
+                awaitingReupload.add(entry);
+            }
+            if (awaitingReupload.size() >= SAFE_OFFLOAD_BATCH_SIZE) {
+                shouldCheck = true;
             }
         }
-        if (batchToFlush != null) {
-            commitTrashBatch(batchToFlush);
+        if (shouldCheck) {
+            verifyAwaitingReuploads();
+            flushTrashBatch(false);
+        }
+    }
+
+    private void verifyAwaitingReuploads() {
+        List<ExportSessionLedger.Entry> snapshot;
+        synchronized (trashLock) {
+            if (awaitingReupload.isEmpty()) return;
+            snapshot = new ArrayList<>(awaitingReupload);
+        }
+        StorageScanner.AccountInfo account = ledger.toAccountInfo();
+        if (account == null) return;
+
+        java.util.Map<String, String> origToUri = new java.util.LinkedHashMap<>();
+        for (ExportSessionLedger.Entry e : snapshot) {
+            if (e.item.dedupKey != null && !e.item.dedupKey.isEmpty()
+                    && e.publishedUri != null && !e.publishedUri.isEmpty()) {
+                origToUri.put(e.item.dedupKey, e.publishedUri);
+            }
+        }
+        if (origToUri.isEmpty()) return;
+
+        java.util.Set<String> verifiedKeys =
+                StorageScanner.findVerifiedReuploadDedupKeys(appContext, account, origToUri);
+        java.util.Map<String, String> copyKeysByOrig =
+                StorageScanner.resolveExportedCopyDedupKeys(appContext, account, origToUri);
+
+        List<String> keysToSchedule = new ArrayList<>();
+        int activeWindowSize;
+        synchronized (trashLock) {
+            for (ExportSessionLedger.Entry e : snapshot) {
+                String origDk = e.item.dedupKey;
+                String copyDk = origDk != null ? copyKeysByOrig.get(origDk) : null;
+                if (origDk != null && verifiedKeys != null && verifiedKeys.contains(origDk)) {
+                    if (copyDk != null) activeManualUploads.remove(copyDk);
+                    if (awaitingReupload.remove(e) && !e.isTrashed && !pendingTrashBatch.contains(e)) {
+                        pendingTrashBatch.add(e);
+                    }
+                } else if (copyDk != null && !activeManualUploads.contains(copyDk)) {
+                    keysToSchedule.add(copyDk);
+                }
+            }
+            activeWindowSize = activeManualUploads.size();
+        }
+
+        if (!keysToSchedule.isEmpty()) {
+            List<String> started = ManualBackupScheduler.startWindowed(
+                    appContext, account.accountId, keysToSchedule, activeWindowSize);
+            if (!started.isEmpty()) {
+                synchronized (trashLock) {
+                    activeManualUploads.addAll(started);
+                }
+            }
         }
     }
 
     private void flushTrashBatch(boolean finalFlush) {
-        List<ExportSessionLedger.Entry> batchToFlush = null;
-        synchronized (trashLock) {
-            if (!pendingTrashBatch.isEmpty() && (finalFlush || pendingTrashBatch.size() >= SAFE_OFFLOAD_BATCH_SIZE)) {
-                batchToFlush = new ArrayList<>(pendingTrashBatch);
-                pendingTrashBatch.clear();
+        while (true) {
+            List<ExportSessionLedger.Entry> batchToFlush = null;
+            synchronized (trashLock) {
+                if (!pendingTrashBatch.isEmpty()
+                        && (finalFlush || pendingTrashBatch.size() >= SAFE_OFFLOAD_BATCH_SIZE)) {
+                    int take = Math.min(SAFE_OFFLOAD_BATCH_SIZE, pendingTrashBatch.size());
+                    batchToFlush = new ArrayList<>(pendingTrashBatch.subList(0, take));
+                    pendingTrashBatch.subList(0, take).clear();
+                }
             }
-        }
-        if (batchToFlush != null) {
-            commitTrashBatch(batchToFlush);
+            if (batchToFlush == null) break;
+            if (!commitTrashBatch(batchToFlush)) {
+                // Stop flushing further chunks on failure; failed batch was returned for retry.
+                break;
+            }
         }
     }
 
-    private void commitTrashBatch(List<ExportSessionLedger.Entry> batch) {
+    private boolean commitTrashBatch(List<ExportSessionLedger.Entry> batch) {
         StorageScanner.AccountInfo account = ledger.toAccountInfo();
-        if (account == null || batch.isEmpty()) return;
+        if (account == null || batch.isEmpty()) return false;
         List<StorageScanner.MediaItem> items = new ArrayList<>(batch.size());
         for (ExportSessionLedger.Entry e : batch) {
             items.add(e.item);
@@ -871,12 +1003,21 @@ public final class MediaExportEngine {
                 }
                 ledger.markDirty();
                 ledger.save(true);
-            } else {
-                Logger.printInfo(() -> "Incremental Safe Offload batch failed: " + (res != null ? res.message : "null"));
+                return true;
             }
+            Logger.printInfo(() -> "Safe Offload trash batch failed (will retry): " + (res != null ? res.message : "null"));
         } catch (Throwable t) {
-            Logger.printException(() -> "Incremental Safe Offload batch error", t);
+            Logger.printException(() -> "Safe Offload trash batch error (will retry)", t);
         }
+        synchronized (trashLock) {
+            for (int i = batch.size() - 1; i >= 0; i--) {
+                ExportSessionLedger.Entry e = batch.get(i);
+                if (!e.isTrashed && !pendingTrashBatch.contains(e)) {
+                    pendingTrashBatch.add(0, e);
+                }
+            }
+        }
+        return false;
     }
 
     private void refreshAuthToken(boolean invalidateCurrent) {

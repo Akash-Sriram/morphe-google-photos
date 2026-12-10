@@ -3507,6 +3507,14 @@ public class NativeToolkitDialog {
             showSafeLocalCleanDialog(activity, density, theme, refreshRunner);
             return;
         }
+        if ("stampFolder".equals(actionId)) {
+            showStampFolderDialog(activity, density, theme);
+            return;
+        }
+        if ("offloadFolder".equals(actionId)) {
+            showOffloadFolderDialog(activity, density, theme);
+            return;
+        }
         List<StorageScanner.MediaItem> items = itemsProvider.get();
         if (items.isEmpty()) {
             if ("toTrash".equals(actionId) && currentCriteria.source == StorageScanner.SourceType.ALBUMS && !currentCriteria.albumsInclude.isEmpty()) {
@@ -3666,6 +3674,8 @@ public class NativeToolkitDialog {
                         {"__HEADER__", "Export & Space Recovery", String.valueOf(MaterialVectorDrawable.TYPE_DOWNLOAD)},
                         {"safeOffload", "Safe Offload (Free Cloud Space)", String.valueOf(MaterialVectorDrawable.TYPE_CLOUD)},
                         {"exportDcim", "Export to DCIM", String.valueOf(MaterialVectorDrawable.TYPE_DOWNLOAD)},
+                        {"stampFolder", "Stamp Folder", String.valueOf(MaterialVectorDrawable.TYPE_TAG)},
+                        {"offloadFolder", "Offload Folder", String.valueOf(MaterialVectorDrawable.TYPE_STORAGE)},
                         {"localClean", "Safe Local Clean", String.valueOf(MaterialVectorDrawable.TYPE_SHIELD)},
                         {"exportMetadata", "Export Metadata (CSV)", String.valueOf(MaterialVectorDrawable.TYPE_EXPORT)}
                 },
@@ -3840,6 +3850,8 @@ public class NativeToolkitDialog {
         setActionState(actionButtons.get("unLock"), isLocked);
         setActionState(actionButtons.get("setDateFromFilename"), !isTrash);
         setActionState(actionButtons.get("localClean"), true);
+        setActionState(actionButtons.get("stampFolder"), true);
+        setActionState(actionButtons.get("offloadFolder"), true);
         setActionState(actionButtons.get("exportMetadata"), true);
     }
 
@@ -4701,6 +4713,281 @@ public class NativeToolkitDialog {
                 () -> exportItemsToDcim(activity, items, density, theme, true),
                 false
         ).show();
+    }
+
+    private static TextView createFolderDialogBtn(Activity activity, String text, int fg, int bg, float density) {
+        TextView btn = new TextView(activity);
+        btn.setText(text);
+        btn.setTextSize(13f);
+        btn.setTypeface(null, Typeface.BOLD);
+        btn.setTextColor(fg);
+        btn.setPadding((int) (14 * density), (int) (8 * density), (int) (14 * density), (int) (8 * density));
+        btn.setBackground(createActionPillDrawable(bg, 14 * density));
+        btn.setClickable(true);
+        btn.setFocusable(true);
+        return btn;
+    }
+
+    private static String randomStampValue() {
+        long rnd = new java.security.SecureRandom().nextLong() & 0xFFFFFFFFL;
+        return "morphe-" + Long.toHexString(rnd);
+    }
+
+    private static File defaultExportDirectory() {
+        return new File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
+                "GooglePhotos_Export");
+    }
+
+    private static void showStampFolderDialog(Activity activity, float density, Theme theme) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        Dialog d = new Dialog(activity);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(createRoundedDrawable(theme.surface, 20 * density));
+        int p = (int) (20 * density);
+        box.setPadding(p, p, p, (int) (14 * density));
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("Stamp Folder");
+        tvTitle.setTextSize(16f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(theme.textPrimary);
+        box.addView(tvTitle);
+
+        TextView tvDesc = new TextView(activity);
+        tvDesc.setText("Inserts a lossless metadata marker into supported JPEG, PNG, GIF, WebP, and ISO-BMFF (MP4/MOV/HEIC) files in place so Photos assigns new dedup keys without re-encoding.");
+        tvDesc.setTextSize(12.5f);
+        tvDesc.setTextColor(theme.textSecondary);
+        tvDesc.setPadding(0, (int) (6 * density), 0, (int) (12 * density));
+        box.addView(tvDesc);
+
+        EditText etFolder = new EditText(activity);
+        etFolder.setText(defaultExportDirectory().getAbsolutePath());
+        etFolder.setHint("Folder path");
+        etFolder.setTextColor(theme.textPrimary);
+        etFolder.setHintTextColor(theme.textTertiary);
+        etFolder.setTextSize(13f);
+        etFolder.setSingleLine(true);
+        etFolder.setPadding((int) (10 * density), (int) (8 * density), (int) (10 * density), (int) (8 * density));
+        etFolder.setBackground(MorpheUiPrimitives.outlinedDrawable(theme.searchInputBg, theme.cardBorder, (int) Math.max(1, density), 10 * density));
+        box.addView(etFolder);
+
+        LinearLayout tagRow = new LinearLayout(activity);
+        tagRow.setOrientation(LinearLayout.HORIZONTAL);
+        tagRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        trLp.topMargin = (int) (10 * density);
+        tagRow.setLayoutParams(trLp);
+
+        EditText etTag = new EditText(activity);
+        etTag.setText(randomStampValue());
+        etTag.setHint("Comment / stamp value");
+        etTag.setTextColor(theme.textPrimary);
+        etTag.setHintTextColor(theme.textTertiary);
+        etTag.setTextSize(13f);
+        etTag.setSingleLine(true);
+        etTag.setPadding((int) (10 * density), (int) (8 * density), (int) (10 * density), (int) (8 * density));
+        etTag.setBackground(MorpheUiPrimitives.outlinedDrawable(theme.searchInputBg, theme.cardBorder, (int) Math.max(1, density), 10 * density));
+        etTag.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        tagRow.addView(etTag);
+
+        TextView btnRand = createFolderDialogBtn(activity, "Randomize", theme.textPrimary, theme.card, density);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brLp.leftMargin = (int) (8 * density);
+        btnRand.setLayoutParams(brLp);
+        btnRand.setOnClickListener(v -> etTag.setText(randomStampValue()));
+        tagRow.addView(btnRand);
+        box.addView(tagRow);
+
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = (int) (14 * density);
+        btnRow.setLayoutParams(rowLp);
+
+        TextView btnCancel = createFolderDialogBtn(activity, "Cancel", theme.primary, theme.surfaceContainer, density);
+        btnCancel.setOnClickListener(v -> d.dismiss());
+
+        TextView btnApply = createFolderDialogBtn(activity, "Stamp Files", theme.onPrimary, theme.primary, density);
+        LinearLayout.LayoutParams applyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        applyLp.leftMargin = (int) (8 * density);
+        btnApply.setLayoutParams(applyLp);
+        btnApply.setOnClickListener(v -> {
+            String path = etFolder.getText().toString().trim();
+            String tag = etTag.getText().toString().trim();
+            if (path.isEmpty() || tag.isEmpty()) {
+                Toast.makeText(activity, "Enter a folder path and stamp value", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            d.dismiss();
+            Runnable runStamp = () -> {
+                Toast.makeText(activity, "Stamping folder...", Toast.LENGTH_SHORT).show();
+                THREAD_POOL.execute(() -> {
+                    File dir = new File(path);
+                    if (!dir.isDirectory()) {
+                        MAIN_HANDLER.post(() -> Toast.makeText(activity, "Folder not found: " + path, Toast.LENGTH_LONG).show());
+                        return;
+                    }
+                    File[] files = dir.listFiles();
+                    int stamped = 0;
+                    List<String> scanned = new ArrayList<>();
+                    if (files != null) {
+                        for (File f : files) {
+                            if (f.isFile()) {
+                                try {
+                                    if (DedupBreaker.tag(f, tag)) {
+                                        stamped++;
+                                        scanned.add(f.getAbsolutePath());
+                                    }
+                                } catch (Throwable ignored) {}
+                            }
+                        }
+                    }
+                    if (!scanned.isEmpty()) {
+                        try {
+                            android.media.MediaScannerConnection.scanFile(
+                                    activity.getApplicationContext(), scanned.toArray(new String[0]), null, null);
+                        } catch (Throwable ignored) {}
+                    }
+                    final int totalStamped = stamped;
+                    MAIN_HANDLER.post(() -> Toast.makeText(
+                            activity,
+                            "Stamped " + totalStamped + " file(s) in " + dir.getName(),
+                            Toast.LENGTH_LONG).show());
+                });
+            };
+            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                app.morphe.extension.shared.requests.AllFilesPermission.request(activity, runStamp);
+            } else {
+                runStamp.run();
+            }
+        });
+        btnRow.addView(btnCancel);
+        btnRow.addView(btnApply);
+        box.addView(btnRow);
+
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int sw = activity.getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.min((int) (sw * 0.90f), (int) (460 * density)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private static void showOffloadFolderDialog(Activity activity, float density, Theme theme) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        if (currentAccount == null) {
+            Toast.makeText(activity, "No active Google Photos account", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Dialog d = new Dialog(activity);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(createRoundedDrawable(theme.surface, 20 * density));
+        int p = (int) (20 * density);
+        box.setPadding(p, p, p, (int) (14 * density));
+
+        TextView tvTitle = new TextView(activity);
+        tvTitle.setText("Offload Existing Folder");
+        tvTitle.setTextSize(16f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setTextColor(theme.textPrimary);
+        box.addView(tvTitle);
+
+        TextView tvDesc = new TextView(activity);
+        tvDesc.setText("Matches already-exported files in a folder against quota-consuming cloud originals, stamps them in place, schedules manual re-upload, and trashes originals once verified.");
+        tvDesc.setTextSize(12.5f);
+        tvDesc.setTextColor(theme.textSecondary);
+        tvDesc.setPadding(0, (int) (6 * density), 0, (int) (12 * density));
+        box.addView(tvDesc);
+
+        EditText etFolder = new EditText(activity);
+        etFolder.setText(defaultExportDirectory().getAbsolutePath());
+        etFolder.setHint("Folder path");
+        etFolder.setTextColor(theme.textPrimary);
+        etFolder.setHintTextColor(theme.textTertiary);
+        etFolder.setTextSize(13f);
+        etFolder.setSingleLine(true);
+        etFolder.setPadding((int) (10 * density), (int) (8 * density), (int) (10 * density), (int) (8 * density));
+        etFolder.setBackground(MorpheUiPrimitives.outlinedDrawable(theme.searchInputBg, theme.cardBorder, (int) Math.max(1, density), 10 * density));
+        box.addView(etFolder);
+
+        LinearLayout btnRow = new LinearLayout(activity);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = (int) (14 * density);
+        btnRow.setLayoutParams(rowLp);
+
+        TextView btnCancel = createFolderDialogBtn(activity, "Cancel", theme.primary, theme.surfaceContainer, density);
+        btnCancel.setOnClickListener(v -> d.dismiss());
+
+        TextView btnScan = createFolderDialogBtn(activity, "Match & Offload", theme.onPrimary, theme.primary, density);
+        LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        scanLp.leftMargin = (int) (8 * density);
+        btnScan.setLayoutParams(scanLp);
+        btnScan.setOnClickListener(v -> {
+            String path = etFolder.getText().toString().trim();
+            if (path.isEmpty()) return;
+            d.dismiss();
+            final StorageScanner.AccountInfo acc = currentAccount;
+            Runnable runOffload = () -> {
+                Toast.makeText(activity, "Scanning folder for quota matches...", Toast.LENGTH_SHORT).show();
+                THREAD_POOL.execute(() -> {
+                    File dir = new File(path);
+                    if (!dir.isDirectory()) {
+                        MAIN_HANDLER.post(() -> Toast.makeText(activity, "Folder not found: " + path, Toast.LENGTH_LONG).show());
+                        return;
+                    }
+                    Map<StorageScanner.MediaItem, String> matched =
+                            StorageScanner.prepareOffloadFolderCandidates(activity, acc, dir, randomStampValue());
+                    MAIN_HANDLER.post(() -> {
+                        if (matched.isEmpty()) {
+                            Toast.makeText(activity, "No matching quota-consuming cloud items found in " + dir.getName(), Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        PhenotypeFlagManager.createM3MessageDialog(
+                                activity,
+                                "Start Offload Folder?",
+                                "Matched & stamped " + matched.size() + " file(s) against quota-consuming cloud originals.\n\n"
+                                        + "Morphe will schedule their re-upload and trash each original only after its quota-free copy is verified in Google Photos.",
+                                "Start Offload (" + matched.size() + ")",
+                                () -> {
+                                    MediaExportEngine.getInstance(activity).prepareOffloadFolderSession(acc, matched);
+                                    ExportForegroundService.startExport(activity);
+                                    ExportQueueDialog.show(activity, density, theme);
+                                },
+                                false
+                        ).show();
+                    });
+                });
+            };
+            if (Build.VERSION.SDK_INT >= 30 && !Environment.isExternalStorageManager()) {
+                app.morphe.extension.shared.requests.AllFilesPermission.request(activity, runOffload);
+            } else {
+                runOffload.run();
+            }
+        });
+        btnRow.addView(btnCancel);
+        btnRow.addView(btnScan);
+        box.addView(btnRow);
+
+        d.setContentView(box);
+        d.show();
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int sw = activity.getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.min((int) (sw * 0.90f), (int) (460 * density)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
     }
 
     private static long getFreeDeviceBytes() {
@@ -7490,10 +7777,11 @@ public class NativeToolkitDialog {
                 return;
             }
         } catch (Throwable t) {
-            Logger.printException(() -> "Biometric authentication error", t);
+            Logger.printException(() -> "Biometric authentication error; keeping Locked Folder closed", t);
         }
 
-        if (onSuccess != null) onSuccess.run();
+        // Fail closed on Android < P or when biometric prompt cannot run on a secured device.
+        if (onCancelled != null) onCancelled.run();
     }
 
     public interface CriteriaConsumer {

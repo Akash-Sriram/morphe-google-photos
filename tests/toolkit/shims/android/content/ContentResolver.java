@@ -18,21 +18,29 @@ public class ContentResolver {
         public final String mimeType;
         public final String relativePath;
         public volatile int isPending;
+        public volatile long dateTaken;
+        public volatile long dateAdded;
+        public volatile long dateModified;
         public volatile boolean deleted;
         public volatile byte[] bytes = new byte[0];
 
-        PublishedEntry(String uri, String displayName, String mimeType, String relativePath, int isPending) {
+        PublishedEntry(String uri, String displayName, String mimeType, String relativePath, int isPending,
+                       long dateTaken, long dateAdded, long dateModified) {
             this.uri = uri;
             this.displayName = displayName;
             this.mimeType = mimeType;
             this.relativePath = relativePath;
             this.isPending = isPending;
+            this.dateTaken = dateTaken;
+            this.dateAdded = dateAdded;
+            this.dateModified = dateModified;
         }
     }
 
     private final AtomicInteger seq = new AtomicInteger(1);
     public final Map<String, PublishedEntry> entries = new ConcurrentHashMap<>();
     public volatile boolean failNextInsert = false;
+    public volatile boolean rejectDuplicateDisplayName = false;
     public volatile boolean failNextCommit = false;
     public volatile int failCommitCount = 0;
     public volatile long writeDelayMsPerChunk = 0L;
@@ -43,12 +51,26 @@ public class ContentResolver {
             failNextInsert = false;
             return null;
         }
-        String uri = url.toString() + "/" + seq.getAndIncrement();
         String name = values.getAsString("_display_name");
-        String mime = values.getAsString("mime_type");
         String relPath = values.getAsString("relative_path");
+        if (rejectDuplicateDisplayName && name != null) {
+            for (PublishedEntry existing : entries.values()) {
+                if (!existing.deleted
+                        && name.equals(existing.displayName)
+                        && java.util.Objects.equals(relPath, existing.relativePath)) {
+                    return null;
+                }
+            }
+        }
+        String uri = url.toString() + "/" + seq.getAndIncrement();
+        String mime = values.getAsString("mime_type");
         Integer pending = values.getAsInteger("is_pending");
-        entries.put(uri, new PublishedEntry(uri, name, mime, relPath, pending != null ? pending : 0));
+        Long dt = values.getAsLong("datetaken");
+        Long da = values.getAsLong("date_added");
+        Long dm = values.getAsLong("date_modified");
+        entries.put(uri, new PublishedEntry(
+                uri, name, mime, relPath, pending != null ? pending : 0,
+                dt != null ? dt : 0L, da != null ? da : 0L, dm != null ? dm : 0L));
         return Uri.parse(uri);
     }
 

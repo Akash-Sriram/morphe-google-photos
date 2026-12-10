@@ -61,6 +61,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./gradlew :patches:test :patches:buildAndroid :extensions:shared:library:lintDebug generatePatchesList -Pgpr.user=${{ github.actor }} -Pgpr.key=${{ secrets.GITHUB_TOKEN }}
 
+      - name: Patch-to-extension contract checks
+        run: sh tests/contract/run.sh
+
       - name: Upload MPP Artifact
         uses: actions/upload-artifact@v4
         with:

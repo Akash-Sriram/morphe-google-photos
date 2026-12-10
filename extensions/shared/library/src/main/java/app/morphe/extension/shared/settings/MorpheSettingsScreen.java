@@ -400,48 +400,61 @@ public final class MorpheSettingsScreen {
         // ─────────────────────────────────────────────────────────────────────
         boolean hasFloatingBar = FloatingTabBarHelper.isPatchIncluded();
         boolean hasFlagManager = PhenotypeFlagManager.isPatchIncluded();
-        if (hasFloatingBar || hasFlagManager) {
-            SectionHolder secInterface = addSection(content, activity, density, theme, "Interface & Experiments");
+        SectionHolder secInterface = addSection(content, activity, density, theme, "Interface & Experiments");
 
-            if (hasFloatingBar) {
-                SettingRowView rowFloating = createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_dock_to_bottom_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
-                        "Floating Menu Bar Style",
-                        FloatingTabBarHelper.getModeDisplayName(activity),
-                        theme.primary,
-                        () -> showFloatingBarModeDialog(activity, refreshStateRef[0], theme));
-                tvFloatingBarSubRef[0] = rowFloating.subtitle;
-                addRowToSection(secInterface, rowFloating, "floating menu bar navigation tabs compact stock minimal");
-            }
+        boolean m3Enabled = MorpheUiPrimitives.isPhotosM3ThemeEnabled(activity);
+        SettingRowView rowTheme = createSwitchRow(activity, density, theme,
+                "quantum_gm_ic_palette_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
+                "Dynamic Material You Theme",
+                m3Enabled
+                        ? "ON — Match Google Photos Material 3 colors"
+                        : "OFF — Use Morphe OLED Dark / Light palette",
+                m3Enabled,
+                (buttonView, isChecked) -> {
+                    MorpheUiPrimitives.setPhotosM3ThemeEnabled(activity, isChecked);
+                    if (onBack != null) onBack.run();
+                    show(activity);
+                });
+        addRowToSection(secInterface, rowTheme, "theme material you dynamic colors oled dark palette");
 
-            if (hasFlagManager) {
-                SettingRowView rowFlags = createPreferenceRow(activity, density, theme,
-                        "quantum_gm_ic_tune_vd_theme_24", MaterialVectorDrawable.TYPE_TUNE,
-                        "In-App Flag Manager",
-                        "Search, filter, and override phenotype feature flags",
-                        theme.primary,
-                        () -> PhenotypeFlagManager.showFlagManagerDialog(activity));
-                tvFlagsSubRef[0] = rowFlags.subtitle;
-                addRowToSection(secInterface, rowFlags, "flags phenotype overrides search experiments");
-
-                addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
-                                "quantum_gm_ic_auto_awesome_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
-                                "Curated Flag Presets",
-                                "One-tap Ultra Pixel, Modern UI, and Editor bundles",
-                                theme.primary,
-                                () -> PhenotypeFlagManager.showCuratedPresetsDialog(activity, refreshStateRef[0])),
-                        "presets ultra pixel modern ui curated");
-
-                addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
-                                "quantum_gm_ic_restore_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
-                                "Reset All Flag Overrides",
-                                "Clear custom phenotype flags and restore stock defaults",
-                                MorpheUiPrimitives.dangerFg(theme),
-                                () -> showResetFlagsDialog(activity, refreshStateRef[0], theme)),
-                        "reset clear flags restore defaults");
-            }
-            sections.add(secInterface);
+        if (hasFloatingBar) {
+            SettingRowView rowFloating = createPreferenceRow(activity, density, theme,
+                    "quantum_gm_ic_dock_to_bottom_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
+                    "Floating Menu Bar Style",
+                    FloatingTabBarHelper.getModeDisplayName(activity),
+                    theme.primary,
+                    () -> showFloatingBarModeDialog(activity, refreshStateRef[0], theme));
+            tvFloatingBarSubRef[0] = rowFloating.subtitle;
+            addRowToSection(secInterface, rowFloating, "floating menu bar navigation tabs compact stock minimal");
         }
+
+        if (hasFlagManager) {
+            SettingRowView rowFlags = createPreferenceRow(activity, density, theme,
+                    "quantum_gm_ic_tune_vd_theme_24", MaterialVectorDrawable.TYPE_TUNE,
+                    "In-App Flag Manager",
+                    "Search, filter, and override phenotype feature flags",
+                    theme.primary,
+                    () -> PhenotypeFlagManager.showFlagManagerDialog(activity));
+            tvFlagsSubRef[0] = rowFlags.subtitle;
+            addRowToSection(secInterface, rowFlags, "flags phenotype overrides search experiments");
+
+            addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_auto_awesome_vd_theme_24", MaterialVectorDrawable.TYPE_PRESETS,
+                            "Curated Flag Presets",
+                            "One-tap Ultra Pixel, Modern UI, and Editor bundles",
+                            theme.primary,
+                            () -> PhenotypeFlagManager.showCuratedPresetsDialog(activity, refreshStateRef[0])),
+                    "presets ultra pixel modern ui curated");
+
+            addRowToSection(secInterface, createPreferenceRow(activity, density, theme,
+                            "quantum_gm_ic_restore_vd_theme_24", MaterialVectorDrawable.TYPE_RESTART,
+                            "Reset All Flag Overrides",
+                            "Clear custom phenotype flags and restore stock defaults",
+                            MorpheUiPrimitives.dangerFg(theme),
+                            () -> showResetFlagsDialog(activity, refreshStateRef[0], theme)),
+                    "reset clear flags restore defaults");
+        }
+        sections.add(secInterface);
 
         // ─────────────────────────────────────────────────────────────────────
         // Section C: AI, Diagnostics & Cache

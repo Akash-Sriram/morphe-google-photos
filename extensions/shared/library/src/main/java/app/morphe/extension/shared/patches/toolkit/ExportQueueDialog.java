@@ -28,6 +28,10 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
 import app.morphe.extension.shared.settings.MorpheSettingsScreen;
@@ -41,6 +45,12 @@ import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
  */
 public final class ExportQueueDialog {
 
+    private static final ExecutorService QUEUE_IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "MorpheQueueIO");
+        t.setDaemon(true);
+        return t;
+    });
+
     private ExportQueueDialog() {}
 
     public static void show(Activity activity) {
@@ -52,8 +62,8 @@ public final class ExportQueueDialog {
     public static void show(Activity activity, float density, Theme theme) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
 
-        final MediaExportEngine engine = MediaExportEngine.getInstance(activity);
-        final ExportSessionLedger ledger = engine.getLedger();
+        final AtomicReference<MediaExportEngine> engineRef = new AtomicReference<>();
+        final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
         final Handler handler = new Handler(Looper.getMainLooper());
         final boolean isLarge = PhenotypeFlagManager.isLargeScreen(activity);
 
@@ -114,7 +124,7 @@ public final class ExportQueueDialog {
         titleCol.addView(tvTitle);
 
         TextView tvStateSubtitle = new TextView(activity);
-        tvStateSubtitle.setText("Waiting for queue snapshot...");
+        tvStateSubtitle.setText("Loading the queue…");
         tvStateSubtitle.setTextSize(12f);
         tvStateSubtitle.setTextColor(theme.textSecondary);
         titleCol.addView(tvStateSubtitle);
@@ -324,75 +334,91 @@ public final class ExportQueueDialog {
         };
 
         Runnable refreshView = () -> {
-            if (!dialog.isShowing()) return;
-            ExportSessionLedger.SessionSnapshot snap = engine.getSnapshot();
-            int remaining = snap.pendingCount + snap.activeCount;
-            boolean isPaused = snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0;
-            boolean isRunning = snap.state == ExportSessionLedger.SessionState.RUNNING && remaining > 0;
+            if (!dialog.isShowing() || !refreshInFlight.compareAndSet(false, true)) return;
+            final ExportSessionLedger.ItemStatus filter = selectedFilter[0];
+            QUEUE_IO.execute(() -> {
+                try {
+                    MediaExportEngine engine = engineRef.get();
+                    if (engine == null) {
+                        engine = MediaExportEngine.getInstance(activity);
+                        engineRef.set(engine);
+                    }
+                    final ExportSessionLedger.SessionSnapshot snap = engine.getSnapshot();
+                    final List<ExportSessionLedger.EntrySnapshot> rows = engine.getLedger().getSnapshots(filter);
+                    handler.post(() -> {
+                        if (!dialog.isShowing()) return;
+                        int remaining = snap.pendingCount + snap.activeCount;
+                        boolean isPaused = snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0;
+                        boolean isRunning = snap.state == ExportSessionLedger.SessionState.RUNNING && remaining > 0;
 
-            hubSlot.removeAllViews();
-            hubSlot.addView(MorpheUiPrimitives.buildHubSwitcher(
-                    activity, density, theme, MorpheUiPrimitives.HUB_QUEUE,
-                    (isRunning || isPaused) ? remaining : 0, isPaused,
-                    openSettings, openToolkit, null));
+                        hubSlot.removeAllViews();
+                        hubSlot.addView(MorpheUiPrimitives.buildHubSwitcher(
+                                activity, density, theme, MorpheUiPrimitives.HUB_QUEUE,
+                                (isRunning || isPaused) ? remaining : 0, isPaused,
+                                openSettings, openToolkit, null));
 
-            String speedStr = snap.speedMBs >= 0.1 ? String.format(Locale.US, " • %.1f MB/s", snap.speedMBs) : "";
-            String etaStr = MediaExportEngine.formatEta(snap.etaSeconds);
-            String stateStr = snap.state == ExportSessionLedger.SessionState.RUNNING
-                    ? "Downloading"
-                    : (snap.state == ExportSessionLedger.SessionState.PAUSED ? "Paused"
-                    : (snap.state == ExportSessionLedger.SessionState.COMPLETED ? "Completed"
-                    : (snap.totalCount == 0 ? "Idle" : "Cancelled")));
+                        String speedStr = snap.speedMBs >= 0.1 ? String.format(Locale.US, " • %.1f MB/s", snap.speedMBs) : "";
+                        String etaStr = MediaExportEngine.formatEta(snap.etaSeconds);
+                        String stateStr = snap.state == ExportSessionLedger.SessionState.RUNNING
+                                ? "Downloading"
+                                : (snap.state == ExportSessionLedger.SessionState.PAUSED ? "Paused"
+                                : (snap.state == ExportSessionLedger.SessionState.COMPLETED ? "Completed"
+                                : (snap.totalCount == 0 ? "Idle" : "Cancelled")));
 
-            tvStateSubtitle.setText(stateStr + " • " + snap.totalCount + " total items");
-            tvSummary.setText(String.format(Locale.US,
-                    "%d active • %d pending • %d done • %d failed\n%s / %s%s%s",
-                    snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount,
-                    MediaExportEngine.formatBytes(snap.downloadedBytes),
-                    MediaExportEngine.formatBytes(snap.totalEstimatedBytes),
-                    speedStr,
-                    etaStr.isEmpty() ? "" : " • " + etaStr));
+                        tvStateSubtitle.setText(stateStr + " • " + snap.totalCount + " total items");
+                        tvSummary.setText(String.format(Locale.US,
+                                "%d active • %d pending • %d done • %d failed\n%s / %s%s%s",
+                                snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount,
+                                MediaExportEngine.formatBytes(snap.downloadedBytes),
+                                MediaExportEngine.formatBytes(snap.totalEstimatedBytes),
+                                speedStr,
+                                etaStr.isEmpty() ? "" : " • " + etaStr));
 
-            overallBar.setProgress((int) Math.min(1000L,
-                    (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
+                        overallBar.setProgress((int) Math.min(1000L,
+                                (snap.downloadedBytes * 1000L) / Math.max(1L, snap.totalEstimatedBytes)));
 
-            int[] counts = {snap.totalCount, snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount};
-            for (int i = 0; i < filterPills.size(); i++) {
-                boolean active = filterTargets[i] == selectedFilter[0];
-                TextView pill = filterPills.get(i);
-                pill.setText(filterLabels[i] + " (" + counts[i] + ")");
-                int fg = active ? theme.onPrimary : theme.textPrimary;
-                int fill = active ? theme.primary : theme.surfaceContainer;
-                int stroke = active ? theme.primary : theme.cardBorder;
-                pill.setTextColor(fg);
-                pill.setBackground(MorpheUiPrimitives.ripplePillDrawable(
-                        fill, 0x225AE3CF, stroke, (int) Math.max(1, density), 12 * density));
-            }
+                        int[] counts = {snap.totalCount, snap.activeCount, snap.pendingCount, snap.doneCount, snap.failedCount};
+                        for (int i = 0; i < filterPills.size(); i++) {
+                            boolean active = filterTargets[i] == selectedFilter[0];
+                            TextView pill = filterPills.get(i);
+                            pill.setText(filterLabels[i] + " (" + counts[i] + ")");
+                            int fg = active ? theme.onPrimary : theme.textPrimary;
+                            int fill = active ? theme.primary : theme.surfaceContainer;
+                            int stroke = active ? theme.primary : theme.cardBorder;
+                            pill.setTextColor(fg);
+                            pill.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                                    fill, 0x225AE3CF, stroke, (int) Math.max(1, density), 12 * density));
+                        }
 
-            displayed.clear();
-            displayed.addAll(ledger.getSnapshots(selectedFilter[0]));
-            adapter.notifyDataSetChanged();
+                        displayed.clear();
+                        displayed.addAll(rows);
+                        adapter.notifyDataSetChanged();
 
-            if (snap.state == ExportSessionLedger.SessionState.RUNNING) {
-                btnPauseResume.setVisibility(View.VISIBLE);
-                btnPauseResume.setText("Pause");
-                btnCancel.setVisibility(View.VISIBLE);
-                btnRetryFailed.setVisibility(View.GONE);
-            } else if (snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0) {
-                btnPauseResume.setVisibility(View.VISIBLE);
-                btnPauseResume.setText("Resume");
-                btnCancel.setVisibility(View.VISIBLE);
-                btnRetryFailed.setVisibility(snap.failedCount > 0 ? View.VISIBLE : View.GONE);
-            } else {
-                btnPauseResume.setVisibility(View.GONE);
-                btnCancel.setVisibility(View.GONE);
-                btnRetryFailed.setVisibility(snap.failedCount > 0 ? View.VISIBLE : View.GONE);
-            }
-            footer.setVisibility(
-                    btnPauseResume.getVisibility() == View.VISIBLE
-                            || btnCancel.getVisibility() == View.VISIBLE
-                            || btnRetryFailed.getVisibility() == View.VISIBLE
-                            ? View.VISIBLE : View.GONE);
+                        if (snap.state == ExportSessionLedger.SessionState.RUNNING) {
+                            btnPauseResume.setVisibility(View.VISIBLE);
+                            btnPauseResume.setText("Pause");
+                            btnCancel.setVisibility(View.VISIBLE);
+                            btnRetryFailed.setVisibility(View.GONE);
+                        } else if (snap.state == ExportSessionLedger.SessionState.PAUSED && remaining > 0) {
+                            btnPauseResume.setVisibility(View.VISIBLE);
+                            btnPauseResume.setText("Resume");
+                            btnCancel.setVisibility(View.VISIBLE);
+                            btnRetryFailed.setVisibility(snap.failedCount > 0 ? View.VISIBLE : View.GONE);
+                        } else {
+                            btnPauseResume.setVisibility(View.GONE);
+                            btnCancel.setVisibility(View.GONE);
+                            btnRetryFailed.setVisibility(snap.failedCount > 0 ? View.VISIBLE : View.GONE);
+                        }
+                        footer.setVisibility(
+                                btnPauseResume.getVisibility() == View.VISIBLE
+                                        || btnCancel.getVisibility() == View.VISIBLE
+                                        || btnRetryFailed.getVisibility() == View.VISIBLE
+                                        ? View.VISIBLE : View.GONE);
+                    });
+                } finally {
+                    refreshInFlight.set(false);
+                }
+            });
         };
 
         for (int i = 0; i < filterLabels.length; i++) {
@@ -419,6 +445,8 @@ public final class ExportQueueDialog {
         }
 
         btnPauseResume.setOnClickListener(v -> {
+            MediaExportEngine engine = engineRef.get();
+            if (engine == null) return;
             ExportSessionLedger.SessionState st = engine.getSnapshot().state;
             if (st == ExportSessionLedger.SessionState.RUNNING) {
                 ExportForegroundService.pauseExport(activity);
@@ -429,11 +457,17 @@ public final class ExportQueueDialog {
         });
 
         btnRetryFailed.setOnClickListener(v -> {
-            if (engine.prepareRetryFailed()) {
-                ExportForegroundService.startExport(activity);
-                Toast.makeText(activity, "Retrying failed items...", Toast.LENGTH_SHORT).show();
-                refreshView.run();
-            }
+            MediaExportEngine engine = engineRef.get();
+            if (engine == null) return;
+            QUEUE_IO.execute(() -> {
+                if (engine.prepareRetryFailed()) {
+                    handler.post(() -> {
+                        ExportForegroundService.startExport(activity);
+                        Toast.makeText(activity, "Retrying failed items...", Toast.LENGTH_SHORT).show();
+                        refreshView.run();
+                    });
+                }
+            });
         });
 
         btnCancel.setOnClickListener(v -> {

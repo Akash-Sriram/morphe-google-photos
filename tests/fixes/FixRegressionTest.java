@@ -843,6 +843,111 @@ public final class FixRegressionTest {
         }
     }
 
+    private static void testPhase2AuditRegressions(Path repoDir) throws IOException {
+        List<String> issues = new ArrayList<>();
+
+        // 1. Story fonts: on-demand only (no HomeActivity startup preload) + bounded 8 MiB LruCache
+        String storyPatch = Files.readString(
+                repoDir.resolve("patches/src/main/kotlin/app/morphe/patches/googlephotos/misc/engine/StoryFontsAndMemoriesPatch.kt"),
+                StandardCharsets.UTF_8);
+        checks++;
+        if (storyPatch.contains("HomeActivityOnCreateFingerprint") || storyPatch.contains("ensureFontsAsync")) {
+            issues.add("StoryFontsAndMemoriesPatch must not preload the font catalog on HomeActivity.onCreate (fetch on demand)");
+        }
+        String fontResolver = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/StoryFontResolver.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        if (!fontResolver.contains("LruCache<String, byte[]> FONT_BYTES_CACHE")) {
+            issues.add("StoryFontResolver must use a bounded LruCache (<= 8 MiB) instead of unbounded ConcurrentHashMap for font bytes");
+        }
+
+        // 2. StorageScanner: no scan-time trash sync write lock, 16 MB CursorWindow, trash features request, chunk splitting
+        String scanner = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/StorageScanner.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        int archiveStart = scanner.indexOf("void ensureArchiveConsistency(");
+        int archiveEnd = archiveStart >= 0 ? scanner.indexOf("public static class StorageBreakdown", archiveStart) : -1;
+        if (archiveStart >= 0 && archiveEnd > archiveStart
+                && scanner.substring(archiveStart, archiveEnd).contains("syncPendingLocalTrash")) {
+            issues.add("StorageScanner.ensureArchiveConsistency triggers syncPendingLocalTrash on every scan (DB write-lock hang)");
+        }
+        checks++;
+        if (!scanner.contains("CursorWindow") || (!scanner.contains("16 * 1024 * 1024") && !scanner.contains("16L * 1024L * 1024L"))) {
+            issues.add("StorageScanner.queryMedia must configure a 16 MB CursorWindow on API 28+ to avoid multi-MB query re-sorts");
+        }
+        checks++;
+        int loadStart = scanner.indexOf("private static List<?> loadCoreMediaItems(");
+        int loadEnd = loadStart >= 0 ? scanner.indexOf("syncPendingLocalTrash(", loadStart) : -1;
+        if (loadStart >= 0 && loadEnd > loadStart
+                && !scanner.substring(loadStart, loadEnd).contains("TRASH_PROVIDER_CLASSES")
+                && !scanner.substring(loadStart, loadEnd).contains("resolveTrashFeatures")) {
+            issues.add("StorageScanner.loadCoreMediaItems loads media without Photos' trash features request (causes MoveToTrashActionWrapper NPE)");
+        }
+        checks++;
+        int trashStart = scanner.indexOf("public static boolean executeOnlineTrashTask(");
+        int trashEnd = trashStart >= 0 ? scanner.indexOf("resolveTrashSource(", trashStart) : -1;
+        if (trashEnd < 0 && trashStart >= 0) {
+            trashEnd = scanner.indexOf("private static Object resolveSourceToken(", trashStart);
+        }
+        if (trashStart >= 0) {
+            String trashBody = trashEnd > trashStart ? scanner.substring(trashStart, trashEnd) : scanner.substring(trashStart);
+            if (!trashBody.contains("splitting(") && !trashBody.contains("TrashLoads") && !trashBody.contains("bisect")) {
+                issues.add("StorageScanner.executeOnlineTrashTask does not split/bisect partially rejected trash chunks (one missing key fails 100 items)");
+            }
+        }
+
+        // 3. ExportQueueDialog: must not construct MediaExportEngine / parse queue JSON synchronously on UI thread
+        String queueDialog = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/ExportQueueDialog.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        int showStart = queueDialog.indexOf("public static void show(Activity activity, float density, Theme theme)");
+        int showEnd = showStart >= 0 ? queueDialog.indexOf("Dialog dialog =", showStart) : -1;
+        if (showStart >= 0 && showEnd > showStart
+                && queueDialog.substring(showStart, showEnd).contains("MediaExportEngine.getInstance")) {
+            issues.add("ExportQueueDialog.show() initializes MediaExportEngine and loads the saved ledger synchronously on the main thread");
+        }
+
+        // 4. MediaExportEngine: must verify re-uploads via MANUAL_BACKUP instead of immediate trash on publish
+        String exportEngine = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/MediaExportEngine.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        if (exportEngine.contains("enqueueForIncrementalTrash(entry)") || exportEngine.contains("enableExportFolderForBackup")) {
+            issues.add("MediaExportEngine queues Safe Offload originals for trash immediately on publish without re-upload verification");
+        }
+        checks++;
+        if (!exportEngine.contains("ManualBackupScheduler.startWindowed") || !exportEngine.contains("prepareOffloadFolderSession")) {
+            issues.add("MediaExportEngine missing ManualBackupScheduler.startWindowed or prepareOffloadFolderSession");
+        }
+
+        // 5. PhotosPalette & Stamp/Offload Folder UI wiring
+        String uiPrimitives = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/settings/MorpheUiPrimitives.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        if (!uiPrimitives.contains("PhotosPalette.resolveFromContext") || !uiPrimitives.contains("isPhotosM3ThemeEnabled")) {
+            issues.add("MorpheUiPrimitives missing PhotosPalette M3 integration or OLED override toggle");
+        }
+        String toolkitDialog = Files.readString(
+                repoDir.resolve("extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/toolkit/NativeToolkitDialog.java"),
+                StandardCharsets.UTF_8);
+        checks++;
+        if (!toolkitDialog.contains("showStampFolderDialog") || !toolkitDialog.contains("showOffloadFolderDialog")) {
+            issues.add("NativeToolkitDialog missing Stamp Folder or Offload Folder tools");
+        }
+
+        if (!issues.isEmpty()) {
+            StringBuilder sb = new StringBuilder("Phase 2 audit regressions detected (" + issues.size() + "):");
+            for (String issue : issues) {
+                sb.append("\n  - ").append(issue);
+            }
+            throw new AssertionError(sb.toString());
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         Path repoDir = Paths.get("").toAbsolutePath();
         testTimelineSqlRewriter(args);
@@ -855,6 +960,7 @@ public final class FixRegressionTest {
         testBackupNotificationsConfig(repoDir);
         testMapNoMicroGLocationNag(repoDir);
         testAssetResourceParity(repoDir);
+        testPhase2AuditRegressions(repoDir);
         System.out.println("Passed " + checks + " fix regression checks.");
     }
 }

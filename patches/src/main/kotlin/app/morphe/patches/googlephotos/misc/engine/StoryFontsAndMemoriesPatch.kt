@@ -7,7 +7,6 @@ import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
 import app.morphe.patches.googlephotos.misc.flags.MemoryViewBinderClinitFingerprint
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontLoaderDispatcherFingerprint
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontUriResolverFingerprint
-import app.morphe.patches.googlephotos.misc.gms.HomeActivityOnCreateFingerprint
 import app.morphe.patches.shared.compat.AppCompatibilities
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.returnEarly
@@ -24,7 +23,7 @@ import java.util.logging.Logger
 @Suppress("unused")
 val storyFontsAndMemoriesPatch = bytecodePatch(
     name = "Story fonts & Memory carousel",
-    description = "Preloads Google Sans story fonts for Skottie rendering and enables the organic " +
+    description = "Fetches Google Sans story fonts on demand for Skottie rendering and enables the organic " +
         "scrapbook Memory carousel styling and typography.",
     default = true,
 ) {
@@ -32,14 +31,6 @@ val storyFontsAndMemoriesPatch = bytecodePatch(
     dependsOn(sharedExtensionPatch)
 
     execute {
-        // Seed authentic story fonts asynchronously at startup
-        HomeActivityOnCreateFingerprint.method.addInstructions(
-            0,
-            """
-            invoke-static/range { p0 .. p0 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->ensureFontsAsync(Landroid/content/Context;)V
-            """.trimIndent(),
-        )
-
         // 1. Fix Memory Style Font Loading
         val methodA = SkottieFontUriResolverFingerprint.methodOrNull
         if (methodA != null) {

@@ -963,6 +963,35 @@ public final class MorpheUiPrimitives {
 
         public static Theme get(Context context) {
             boolean isDark = isDarkTheme(context);
+            if (context != null && isPhotosM3ThemeEnabled(context)) {
+                java.util.Map<PhotosPalette.PaletteRole, Integer> m3 = PhotosPalette.resolveFromContext(context);
+                if (m3 != null) {
+                    return new Theme(
+                            isDark,
+                            m3.get(PhotosPalette.PaletteRole.BACKGROUND),
+                            m3.get(PhotosPalette.PaletteRole.SURFACE),
+                            m3.get(PhotosPalette.PaletteRole.SURFACE_CONTAINER),
+                            m3.get(PhotosPalette.PaletteRole.HEADER_CARD),
+                            m3.get(PhotosPalette.PaletteRole.CARD),
+                            m3.get(PhotosPalette.PaletteRole.CARD_ACTIVE),
+                            m3.get(PhotosPalette.PaletteRole.CARD_BORDER),
+                            m3.get(PhotosPalette.PaletteRole.CARD_BORDER_ACTIVE),
+                            m3.get(PhotosPalette.PaletteRole.PRIMARY),
+                            m3.get(PhotosPalette.PaletteRole.PRIMARY_CONTAINER),
+                            m3.get(PhotosPalette.PaletteRole.ON_PRIMARY),
+                            m3.get(PhotosPalette.PaletteRole.ON_PRIMARY_CONTAINER),
+                            m3.get(PhotosPalette.PaletteRole.TEXT_PRIMARY),
+                            m3.get(PhotosPalette.PaletteRole.TEXT_SECONDARY),
+                            m3.get(PhotosPalette.PaletteRole.TEXT_TERTIARY),
+                            m3.get(PhotosPalette.PaletteRole.OUTLINE),
+                            m3.get(PhotosPalette.PaletteRole.SEARCH_INPUT),
+                            m3.get(PhotosPalette.PaletteRole.DISABLE_ALL_TEXT),
+                            m3.get(PhotosPalette.PaletteRole.DISABLE_ALL_BACKGROUND),
+                            m3.get(PhotosPalette.PaletteRole.ENABLE_ALL_TEXT),
+                            m3.get(PhotosPalette.PaletteRole.ENABLE_ALL_BACKGROUND)
+                    );
+                }
+            }
             if (isDark) {
                 return new Theme(
                         true,
@@ -1015,6 +1044,29 @@ public final class MorpheUiPrimitives {
                 );
             }
         }
+    }
+
+    private static final String UI_PREFS = "morphe_ui_prefs";
+    private static final String KEY_PHOTOS_M3_THEME = "use_photos_m3_theme";
+
+    public static boolean isPhotosM3ThemeEnabled(Context context) {
+        if (context == null) return true;
+        try {
+            return context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_PHOTOS_M3_THEME, true);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    public static void setPhotosM3ThemeEnabled(Context context, boolean enabled) {
+        if (context == null) return;
+        try {
+            context.getSharedPreferences(UI_PREFS, Context.MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(KEY_PHOTOS_M3_THEME, enabled)
+                    .apply();
+        } catch (Throwable ignored) {}
     }
 
     public static boolean isDarkTheme(Context context) {

@@ -349,7 +349,13 @@ public final class ExportSessionLedger {
                 long est = e.estimatedBytes();
                 estTotal += est;
                 if (e.status == ItemStatus.PUBLISHED) {
-                    done++;
+                    boolean awaitsOffload = deleteFromCloudAfter
+                            && !e.isTrashed && !e.usedThumbFallback && e.dedupTagged;
+                    if (awaitsOffload) {
+                        active++;
+                    } else {
+                        done++;
+                    }
                     if (e.isTrashed) trashed++;
                     long committed = Math.max(e.bytesDownloaded, est);
                     downloaded += committed;

@@ -1,4 +1,5 @@
 import com.sun.source.tree.BinaryTree;
+import com.sun.source.tree.CatchTree;
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
@@ -126,7 +127,27 @@ public final class BugFinder {
                             report("STATIC_DATE_FORMAT", rel, line,
                                     "Static SimpleDateFormat field '" + node.getName() + "' is not thread-safe and triggers ConstantLocale");
                         }
+                        // 1b. Unbounded static byte[] or Bitmap Map caches (should use bounded LruCache)
+                        if (isStatic && (typeName.contains("Map<") || typeName.contains("Map "))
+                                && (typeName.contains("byte[]") || typeName.contains("Bitmap"))) {
+                            long line = cu.getLineMap().getLineNumber(trees.getSourcePositions().getStartPosition(cu, node));
+                            report("UNBOUNDED_CACHE", rel, line,
+                                    "Static unbounded cache '" + node.getName() + "' (" + typeName + ") must use bounded LruCache");
+                        }
                         return super.visitVariable(node, state);
+                    }
+
+                    @Override
+                    public Void visitCatch(CatchTree node, ContextState state) {
+                        if (state.insideAuthGate) {
+                            String catchBody = node.getBlock() != null ? node.getBlock().toString() : "";
+                            if (catchBody.contains("onSuccess")) {
+                                long line = cu.getLineMap().getLineNumber(trees.getSourcePositions().getStartPosition(cu, node));
+                                report("FAIL_OPEN_AUTH", rel, line,
+                                        "Authentication catch block must fail closed instead of calling onSuccess");
+                            }
+                        }
+                        return super.visitCatch(node, state);
                     }
 
                     @Override
@@ -139,9 +160,23 @@ public final class BugFinder {
                     public Void visitMethod(MethodTree node, ContextState state) {
                         boolean hasNewApiSuppress = hasSuppressLint(node.getModifiers(), "NewApi");
                         boolean hasRecvSuppress = hasSuppressLint(node.getModifiers(), "UnspecifiedRegisterReceiverFlag");
+                        String mName = node.getName().toString();
+                        String mBody = node.getBody() != null ? node.getBody().toString() : "";
+                        boolean isAuthGate = mName.contains("LockedFolder")
+                                && (mBody.contains("BiometricPrompt") || mBody.contains("isDeviceSecure"));
+                        if (isAuthGate) {
+                            long line = cu.getLineMap().getLineNumber(trees.getSourcePositions().getStartPosition(cu, node));
+                            // Detect trailing `onSuccess.run()` fallthrough outside biometric callbacks / < API P
+                            String tail = mBody.length() > 300 ? mBody.substring(mBody.length() - 300) : mBody;
+                            if (tail.contains("onSuccess.run()") && mBody.contains("SDK_INT >= Build.VERSION_CODES.P")) {
+                                report("FAIL_OPEN_AUTH", rel, line,
+                                        "Auth gate '" + mName + "' falls through to onSuccess.run() on pre-P or error");
+                            }
+                        }
                         return super.visitMethod(node, state
                                 .withSuppress(state.suppressNewApi || hasNewApiSuppress)
-                                .withRecvSuppress(state.suppressRecv || hasRecvSuppress));
+                                .withRecvSuppress(state.suppressRecv || hasRecvSuppress)
+                                .withAuthGate(isAuthGate));
                     }
 
                     @Override
@@ -223,7 +258,7 @@ public final class BugFinder {
 
                         return super.visitMethodInvocation(node, state);
                     }
-                }.scan(cu, new ContextState(false, false, false, false));
+                }.scan(cu, new ContextState(false, false, false, false, false));
             }
         }
     }
@@ -239,30 +274,36 @@ public final class BugFinder {
         final boolean insideLegacyRecvGuard;
         final boolean suppressNewApi;
         final boolean suppressRecv;
+        final boolean insideAuthGate;
 
-        ContextState(boolean insideSdk30Guard, boolean insideLegacyRecvGuard, boolean suppressNewApi, boolean suppressRecv) {
+        ContextState(boolean insideSdk30Guard, boolean insideLegacyRecvGuard, boolean suppressNewApi, boolean suppressRecv, boolean insideAuthGate) {
             this.insideSdk30Guard = insideSdk30Guard;
             this.insideLegacyRecvGuard = insideLegacyRecvGuard;
             this.suppressNewApi = suppressNewApi;
             this.suppressRecv = suppressRecv;
+            this.insideAuthGate = insideAuthGate;
         }
 
         ContextState withSdkGuard(boolean v) {
             return (v == insideSdk30Guard && v == insideLegacyRecvGuard)
-                    ? this : new ContextState(v, v, suppressNewApi, suppressRecv);
+                    ? this : new ContextState(v, v, suppressNewApi, suppressRecv, insideAuthGate);
         }
 
         ContextState withGuards(boolean sdk30, boolean legacyRecv) {
             return (sdk30 == insideSdk30Guard && legacyRecv == insideLegacyRecvGuard)
-                    ? this : new ContextState(sdk30, legacyRecv, suppressNewApi, suppressRecv);
+                    ? this : new ContextState(sdk30, legacyRecv, suppressNewApi, suppressRecv, insideAuthGate);
         }
 
         ContextState withSuppress(boolean v) {
-            return v == suppressNewApi ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, v, suppressRecv);
+            return v == suppressNewApi ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, v, suppressRecv, insideAuthGate);
         }
 
         ContextState withRecvSuppress(boolean v) {
-            return v == suppressRecv ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, suppressNewApi, v);
+            return v == suppressRecv ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, suppressNewApi, v, insideAuthGate);
+        }
+
+        ContextState withAuthGate(boolean v) {
+            return v == insideAuthGate ? this : new ContextState(insideSdk30Guard, insideLegacyRecvGuard, suppressNewApi, suppressRecv, v);
         }
     }
 
@@ -287,6 +328,13 @@ public final class BugFinder {
                 // Flag naive v$reg 4-bit invoke without checking register limit or range when manipulating viewRegister
                 if (line.contains("invoke-static { v$viewRegister }") && !String.join("\n", lines).contains("invoke-static/range")) {
                     report("REGISTER_WIDTH_HAZARD", rel, lineNo, "4-bit invoke-static { v$viewRegister } without /range handling");
+                }
+                // Flag silent binding no-ops (`?.returnEarly(`) on extension binding helper lookups
+                if ((kt.getFileName().toString().equals("ToolkitBindingsPatch.kt")
+                        || kt.getFileName().toString().equals("GmsCoreBackup.kt"))
+                        && line.contains("?.returnEarly(")) {
+                    report("SILENT_BINDING_NOOP", rel, lineNo,
+                            "Extension binding lookup uses `?.returnEarly(...)`, silently skipping missing extension methods");
                 }
             }
         }

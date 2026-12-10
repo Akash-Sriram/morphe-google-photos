@@ -115,6 +115,9 @@ public final class ToolkitMappings {
     public static final String MOVE_TO_TRASH_ACTION_CLASS = "bmpy";
     public static final String[] MOVE_TO_TRASH_ACTION_CLASSES = {"bmpy", "bglr", "bfsn", "bfjt", "bjir"};
 
+    // Core Trash Features Provider (contains TrashCore features required by MoveToTrashActionWrapper)
+    public static final String[] TRASH_PROVIDER_CLASSES = {"neb", "nad", "mzh"};
+
     // Glide Singleton (mdm in 7.98)
     // Glide Singleton
     public static final String GLIDE_SINGLETON_CLASS = "mpa";

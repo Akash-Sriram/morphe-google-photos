@@ -35,23 +35,33 @@ sh tests/fixes/run.sh
 echo "=== [3/4] Toolkit Export/Ledger/Flags Suite ==="
 sh tests/toolkit/run.sh
 
-echo "=== [4/4] Static AST & Repository Bug Finder ==="
+echo "=== [4/5] Static AST & Repository Bug Finder ==="
 sh tests/bugfinder/run.sh
 
+CONTRACT_CLASSES="extensions/shared/library/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
 if [[ "$MODE" == "quick" ]]; then
+    if [[ -d "$CONTRACT_CLASSES" ]]; then
+        echo "=== [5/5] Patch-to-Extension Contract Check ==="
+        sh tests/contract/run.sh
+    else
+        echo "=== [5/5] Patch-to-Extension Contract Check (skipped: run Gradle build first) ==="
+    fi
     echo
     echo "RESULT: QUICK CHECKS PASSED"
     exit 0
 fi
 
-echo "=== [5/6] Gradle Unit Tests, Lint & Build ==="
+echo "=== [5/7] Gradle Unit Tests, Lint & Build ==="
 ./gradlew :patches:test :patches:buildAndroid :extensions:shared:library:lintDebug $GRADLE_OFFLINE
 
+echo "=== [6/7] Patch-to-Extension Contract Check ==="
+sh tests/contract/run.sh
+
 if [[ "$MODE" == "latest" ]]; then
-    echo "=== [6/6] Stock APK Binding Verification (Latest) ==="
+    echo "=== [7/7] Stock APK Binding Verification (Latest) ==="
     bash scripts/verify-bindings.sh --latest
 elif [[ "$MODE" == "full" ]]; then
-    echo "=== [6/6] Stock APK Binding Verification (All APKs) ==="
+    echo "=== [7/7] Stock APK Binding Verification (All APKs) ==="
     bash scripts/verify-bindings.sh
 fi
 

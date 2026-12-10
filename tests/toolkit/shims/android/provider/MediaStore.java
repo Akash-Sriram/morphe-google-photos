@@ -8,6 +8,9 @@ public final class MediaStore {
         String MIME_TYPE = "mime_type";
         String RELATIVE_PATH = "relative_path";
         String IS_PENDING = "is_pending";
+        String DATE_TAKEN = "datetaken";
+        String DATE_ADDED = "date_added";
+        String DATE_MODIFIED = "date_modified";
     }
     public static final class Images {
         public static final class Media {

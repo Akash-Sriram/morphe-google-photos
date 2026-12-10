@@ -96,17 +96,40 @@ public class StorageScanner {
     public static final Map<String, String> localPathOverrides = new ConcurrentHashMap<>();
     public static final List<MediaItem> trashedItems = Collections.synchronizedList(new ArrayList<>());
     public static final List<List<MediaItem>> trashedBatches = Collections.synchronizedList(new ArrayList<>());
+    public static final java.util.Set<String> verifiedReuploadDedupKeys = ConcurrentHashMap.newKeySet();
     public static volatile boolean failTrashAction = false;
 
     public static void reset() {
         localPathOverrides.clear();
         trashedItems.clear();
         trashedBatches.clear();
+        verifiedReuploadDedupKeys.clear();
         failTrashAction = false;
     }
 
     public static String resolveLocalFilePath(AccountInfo account, String dedupKey) {
         return dedupKey != null ? localPathOverrides.get(dedupKey) : null;
+    }
+
+    public static java.util.Set<String> findVerifiedReuploadDedupKeys(
+            Context context, AccountInfo account, Map<String, String> origDedupToPublishedUri) {
+        java.util.Set<String> verified = new java.util.HashSet<>();
+        if (origDedupToPublishedUri == null) return verified;
+        for (String dk : origDedupToPublishedUri.keySet()) {
+            if (dk != null && verifiedReuploadDedupKeys.contains(dk)) {
+                verified.add(dk);
+            }
+        }
+        return verified;
+    }
+
+    public static Map<String, String> resolveExportedCopyDedupKeys(
+            Context context, AccountInfo account, Map<String, String> origDedupToPublishedUri) {
+        return Collections.emptyMap();
+    }
+
+    public static Object getServiceLocator(Context context, Class<?> targetClass) {
+        return null;
     }
 
     public static ActionResult executeDatabaseAction(Context context, AccountInfo account,

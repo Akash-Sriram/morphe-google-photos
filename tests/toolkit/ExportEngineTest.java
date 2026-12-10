@@ -11,12 +11,15 @@ import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.Entry;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.ItemStatus;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.SessionSnapshot;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.SessionState;
+import app.morphe.extension.shared.patches.toolkit.ManualBackupScheduler;
 import app.morphe.extension.shared.patches.toolkit.MediaExportEngine;
 import app.morphe.extension.shared.patches.toolkit.NativeToolkitDialog;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.AccountInfo;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.MediaItem;
 import app.morphe.extension.shared.requests.MediaExport;
+import app.morphe.extension.shared.settings.PhotosPalette;
+import app.morphe.extension.shared.settings.PhotosPalette.PaletteRole;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -46,10 +49,18 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 
 public final class ExportEngineTest {
     private static int checks = 0;
+    private static final List<String> failures = new ArrayList<>();
 
     private static void check(boolean ok, String msg) {
         checks++;
         if (!ok) throw new AssertionError(msg);
+    }
+
+    private static void checkAll(boolean ok, String msg) {
+        checks++;
+        if (!ok) {
+            failures.add(msg);
+        }
     }
 
     private interface MockResponder {
@@ -199,6 +210,8 @@ public final class ExportEngineTest {
             MediaItem jpgResume = remoteItem("dk_resume", "IMG_RESUME.jpg", 100_000L, 100_000L, "image/jpeg");
             MediaItem unsupportedBin = remoteItem("dk_bin", "RAW_BLOB.bin", 64L, 64L, "application/octet-stream");
             MediaItem zeroQuota = remoteItem("dk_free", "FREE_JPG.jpg", 32_768L, 0L, "image/jpeg");
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_resume");
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_free");
 
             engine.prepareNewSession(acc, Arrays.asList(jpgResume, unsupportedBin, zeroQuota), true);
             Entry eResume = engine.getLedger().getAllEntriesCopy().get(0);
@@ -340,6 +353,7 @@ public final class ExportEngineTest {
             StorageScanner.reset();
             ROUTES.clear();
             MediaItem commitFailItem = remoteItem("dk_commitfail", "COMMIT_FAIL.jpg", 32_768L, 32_768L, "image/jpeg");
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_commitfail");
             engine.prepareNewSession(acc, Collections.singletonList(commitFailItem), true);
             for (int i = 0; i < 4; i++) {
                 enqueueRoute("dk_commitfail", (url, auth, range) ->
@@ -473,44 +487,55 @@ public final class ExportEngineTest {
                     "Expected 1 auth token invalidation on 403");
 
             // ------------------------------------------------------------------
-            // Scenario 9: SAFE_OFFLOAD_BATCH_SIZE=50 chunking & failTrashAction safety
+            // Scenario 9: Safe Offload must verify re-upload before trashing & retry failed trash batches
             // ------------------------------------------------------------------
             StorageScanner.reset();
             ROUTES.clear();
-            List<MediaItem> batch55 = new ArrayList<>();
+            List<MediaItem> unverifiedBatch = new ArrayList<>();
             for (int i = 0; i < 55; i++) {
                 String dk = "dk_batch_" + i;
-                batch55.add(remoteItem(dk, "BATCH_" + i + ".jpg", 32_768L, 32_768L, "image/jpeg"));
+                unverifiedBatch.add(remoteItem(dk, "BATCH_" + i + ".jpg", 32_768L, 32_768L, "image/jpeg"));
                 enqueueRoute(dk, (url, auth, range) ->
                         new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
                 );
             }
-            engine.prepareNewSession(acc, batch55, true);
+            // No re-uploads verified in Photos yet: Safe Offload must NOT trash originals immediately.
+            engine.prepareNewSession(acc, unverifiedBatch, true);
             SessionSnapshot snap9 = engine.executeBlocking();
-            check(snap9.state == SessionState.COMPLETED && snap9.doneCount == 55,
-                    "Scenario 9 (55-item batch) failed: done=" + snap9.doneCount);
-            check(StorageScanner.trashedItems.size() == 55,
-                    "Expected 55 trashed items across batches, got " + StorageScanner.trashedItems.size());
-            check(StorageScanner.trashedBatches.size() >= 2,
-                    "Expected SAFE_OFFLOAD_BATCH_SIZE=50 to split 55 items into >=2 trash batches");
-            for (List<MediaItem> b : StorageScanner.trashedBatches) {
-                check(b.size() <= 50, "Trash batch exceeded SAFE_OFFLOAD_BATCH_SIZE=50: " + b.size());
-            }
+            checkAll(StorageScanner.trashedItems.isEmpty(),
+                    "Safe Offload trashed " + StorageScanner.trashedItems.size()
+                            + " originals before their stamped re-uploads were verified in Photos");
+            long markedTrashedBeforeVerify = engine.getLedger().getAllEntriesCopy().stream()
+                    .filter(e -> e.isTrashed)
+                    .count();
+            checkAll(markedTrashedBeforeVerify == 0,
+                    "Safe Offload marked " + markedTrashedBeforeVerify + " items isTrashed before verification");
+            checkAll(snap9.doneCount == 0,
+                    "Safe Offload counted " + snap9.doneCount + " items Done before original was trashed");
 
-            // failTrashAction = true must keep items published (not crash) and allow retry on resume
+            // failTrashAction = true must NOT drop failed trash batches; retrying after recovery must trash them
             StorageScanner.reset();
             ROUTES.clear();
             StorageScanner.failTrashAction = true;
             MediaItem trashFailItem = remoteItem("dk_trashfail", "TRASH_FAIL.jpg", 32_768L, 32_768L, "image/jpeg");
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_trashfail");
             enqueueRoute("dk_trashfail", (url, auth, range) ->
                     new MockHttpConnection(200, freeJpeg, freeJpeg.length, null)
             );
             engine.prepareNewSession(acc, Collections.singletonList(trashFailItem), true);
             SessionSnapshot snap9b = engine.executeBlocking();
-            check(snap9b.state == SessionState.COMPLETED && snap9b.doneCount == 1,
-                    "Export must still complete when trash batch fails");
-            check(!engine.getLedger().getAllEntriesCopy().get(0).isTrashed,
+            checkAll(!engine.getLedger().getAllEntriesCopy().get(0).isTrashed,
                     "Entry must remain isTrashed=false when trash batch failed");
+            checkAll(snap9b.doneCount == 0,
+                    "Safe Offload must not count item Done when trash batch failed (got doneCount=" + snap9b.doneCount + ")");
+
+            // Simulate recovery & retry: failed batch must not have been dropped
+            StorageScanner.failTrashAction = false;
+            engine.prepareResumeSession();
+            engine.executeBlocking();
+            checkAll(StorageScanner.trashedItems.size() == 1 && engine.getLedger().getAllEntriesCopy().get(0).isTrashed,
+                    "Failed Safe Offload trash batch was dropped instead of retried on recovery (trashed="
+                            + StorageScanner.trashedItems.size() + ")");
 
             // ------------------------------------------------------------------
             // Scenario 10: pauseSession() + prepareResumeSession() & cancelSession()
@@ -579,11 +604,74 @@ public final class ExportEngineTest {
                 Build.VERSION.SDK_INT = prevSdk;
             }
 
+            // ------------------------------------------------------------------
+            // Scenario 12: Scoped Storage (API 29+) duplicate filename collision
+            // ------------------------------------------------------------------
+            int prevSdkQ = Build.VERSION.SDK_INT;
+            Build.VERSION.SDK_INT = 34;
+            ContentResolver dupCr = ctx.getContentResolver();
+            dupCr.rejectDuplicateDisplayName = true;
+            try {
+                try {
+                    String u1 = MediaExport.publishStream(ctx, "COLLIDE.jpg", "image/jpeg", out -> out.write(freeJpeg));
+                    String u2 = MediaExport.publishStream(ctx, "COLLIDE.jpg", "image/jpeg", out -> out.write(freeJpeg));
+                    checkAll(u1 != null && u2 != null && !u1.equals(u2),
+                            "Scoped Storage duplicate filename publish did not produce distinct URIs");
+                } catch (Exception e) {
+                    checkAll(false, "Scoped Storage duplicate filename failed when MediaStore rejects collisions: " + e.getMessage());
+                }
+            } finally {
+                dupCr.rejectDuplicateDisplayName = false;
+                Build.VERSION.SDK_INT = prevSdkQ;
+            }
+
+            // ------------------------------------------------------------------
+            // Scenario 13: Capture dates, Offload Folder, ManualBackup window, & PhotosPalette
+            // ------------------------------------------------------------------
+            checkAll(ManualBackupScheduler.MAX_ACTIVE_WINDOW == 200,
+                    "ManualBackupScheduler.MAX_ACTIVE_WINDOW must be 200");
+            checkAll(ManualBackupScheduler.startWindowed(ctx, 1, Arrays.asList("k1", "k2"), 200).isEmpty(),
+                    "ManualBackupScheduler.startWindowed must respect full 200-item window");
+
+            long capTs = 1700001234000L;
+            String capUri = MediaExport.publishStream(ctx, "CAPTURE_DATE.jpg", "image/jpeg", capTs, out -> out.write(freeJpeg));
+            ContentResolver.PublishedEntry capEntry = dupCr.entries.get(capUri);
+            checkAll(capEntry != null && capEntry.dateTaken == capTs && capEntry.dateAdded == capTs / 1000L,
+                    "MediaExport must preserve capture DATE_TAKEN and DATE_ADDED");
+
+            StorageScanner.reset();
+            ROUTES.clear();
+            File offloadFile = Files.createTempFile(tmp, "offload_", ".jpg").toFile();
+            try (FileOutputStream fos = new FileOutputStream(offloadFile)) {
+                fos.write(freeJpeg);
+            }
+            MediaItem offloadItem = remoteItem("dk_offload_folder", "OFFLOAD_F.jpg", 32_768L, 32_768L, "image/jpeg");
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_offload_folder");
+            engine.prepareOffloadFolderSession(acc, Collections.singletonMap(offloadItem, offloadFile.getAbsolutePath()));
+            SessionSnapshot snap13 = engine.executeBlocking();
+            checkAll(snap13.state == SessionState.COMPLETED && snap13.doneCount == 1
+                            && StorageScanner.trashedItems.size() == 1
+                            && "dk_offload_folder".equals(StorageScanner.trashedItems.get(0).dedupKey),
+                    "Offload Folder session must verify & trash without re-downloading");
+
+            checkAll(PhotosPalette.resolve(attr -> "colorPrimary".equals(attr) ? null : 0xFF112233) == null,
+                    "PhotosPalette.resolve must return null when any attribute is missing");
+            java.util.Map<PaletteRole, Integer> fullPalette = PhotosPalette.resolve(attr -> 0xFFABCDEF);
+            checkAll(fullPalette != null && fullPalette.size() == PaletteRole.values().length,
+                    "PhotosPalette.resolve must map all PaletteRoles when every attribute resolves");
+
             engine.clearSession();
         } finally {
             Files.walk(tmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
                 try { Files.deleteIfExists(p); } catch (Exception ignored) {}
             });
+        }
+        if (!failures.isEmpty()) {
+            StringBuilder sb = new StringBuilder("ExportEngineTest detected " + failures.size() + " bug(s):");
+            for (String f : failures) {
+                sb.append("\n  - ").append(f);
+            }
+            throw new AssertionError(sb.toString());
         }
         System.out.println("Passed " + checks + " export engine runtime checks.");
     }
