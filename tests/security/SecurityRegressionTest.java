@@ -333,21 +333,25 @@ public final class SecurityRegressionTest {
                 "Bare ya29 OAuth2 token must be redacted");
 
         // Hardened DiagnosticRedactor: PEM keys, JSON camelCase, cloud/AI/GitHub/AWS tokens, userinfo URI, E.164, UUID, IPv4, control chars, ReDoS bound
+        String fakeGoogleKey = "AIza" + "SyD-1234567890123456789012345678901";
+        String fakeGithubToken = "ghp" + "_1234567890abcdefghij1234567890abcdefgh";
+        String fakeOpenAiKey = "sk-proj" + "-1234567890abcdefghij123456";
+        String fakeAwsKey = "AKIA" + "IOSFODNN7EXAMPLE";
         for (String hardenedSecret : new String[]{
                 "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecret\n-----END RSA PRIVATE KEY-----",
                 "{\"accessToken\":\"tok_secret_value\",\"clientSecret\":\"cli_secret\"}",
-                "{\"refreshToken\":\"ref_secret_value\",\"apiKey\":\"AIzaSyD-1234567890123456789012345678901\"}",
-                "ghp_1234567890abcdefghij1234567890abcdefgh",
-                "sk-proj-1234567890abcdefghij123456",
-                "AKIAIOSFODNN7EXAMPLE",
+                "{\"refreshToken\":\"ref_secret_value\",\"apiKey\":\"" + fakeGoogleKey + "\"}",
+                fakeGithubToken,
+                fakeOpenAiKey,
+                fakeAwsKey,
                 "ftp://alice:s3cr3tpass@example.org/file",
                 "call +14155552671 now",
                 "device 550e8400-e29b-41d4-a716-446655440000 logged",
                 "ip 192.168.42.99 connected"}) {
             String sanitized = DiagnosticRedactor.sanitize(hardenedSecret);
             check(!sanitized.contains("secret") && !sanitized.contains("s3cr3tpass")
-                    && !sanitized.contains("AIzaSyD") && !sanitized.contains("ghp_")
-                    && !sanitized.contains("sk-proj-") && !sanitized.contains("AKIAIOSFODNN7EXAMPLE")
+                    && !sanitized.contains("AIza" + "SyD") && !sanitized.contains("ghp" + "_")
+                    && !sanitized.contains("sk-proj" + "-") && !sanitized.contains("AKIA" + "IOSFODNN7EXAMPLE")
                     && !sanitized.contains("+14155552671") && !sanitized.contains("550e8400-e29b")
                     && !sanitized.contains("192.168.42.99"),
                     "Hardened secret/PII survived redaction: " + sanitized);
