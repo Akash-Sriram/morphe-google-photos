@@ -21,7 +21,9 @@ import app.morphe.patches.googlephotos.misc.flags.toolkitBindingsPatch
 import app.morphe.patches.googlephotos.misc.gms.findDeadLowRegistersAt
 import app.morphe.patches.googlephotos.misc.gms.gmsCoreSupportPatch
 import app.morphe.patches.googlephotos.misc.privacy.photosPrivacyPatch
+import app.morphe.patches.googlephotos.misc.privacy.photosTelemetryPatch
 import app.morphe.patches.googlephotos.misc.theme.amoledDarkThemePatch
+import app.morphe.patches.googlephotos.misc.usbscanner.usbMediaScannerPatch
 import app.morphe.patches.shared.misc.hex.Replacement
 import app.morphe.util.ReturnVoidSafety
 import app.morphe.util.cloneMutable
@@ -391,9 +393,11 @@ class BytecodeAndGmsTests {
             spoofFeaturesPatch,
             toolkitBindingsPatch,
             photosPrivacyPatch,
+            photosTelemetryPatch,
+            usbMediaScannerPatch,
         )
-        assertEquals(14, patches.size)
-        assertEquals(14, patches.map { it.name }.toSet().size)
+        assertEquals(16, patches.size)
+        assertEquals(16, patches.map { it.name }.toSet().size)
 
         // Every patch defaults to true except opt-in Custom branding and Auto-download AI models
         assertFalse(customBrandingPatch.default)
@@ -413,7 +417,7 @@ class BytecodeAndGmsTests {
         assertNotNull(profileOption)
         assertEquals("auto", profileOption.default)
         assertEquals(
-            setOf("auto", "pixel-xl", "pixel-5", "original"),
+            setOf("auto", "hybrid-4k-ai", "pixel-xl", "pixel-5", "original"),
             profileOption.values?.values?.toSet(),
         )
 
@@ -468,6 +472,7 @@ class BytecodeAndGmsTests {
             aiModelSeederPatch,
             toolkitBindingsPatch,
             photosPrivacyPatch,
+            usbMediaScannerPatch,
         )
         settingsDependents.forEach { patch ->
             assertTrue("Expected ${patch.name} to depend on Morphe settings", settingsPatch in patch.dependencies)

@@ -18,6 +18,13 @@ public interface SharedPreferences {
     boolean contains(String key);
     Editor edit();
 
+    interface OnSharedPreferenceChangeListener {
+        void onSharedPreferenceChanged(SharedPreferences sharedPreferences, String key);
+    }
+
+    default void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
+    default void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener listener) {}
+
     interface Editor {
         Editor putString(String key, String value);
         Editor putStringSet(String key, Set<String> values);

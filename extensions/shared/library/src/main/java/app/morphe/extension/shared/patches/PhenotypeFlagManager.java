@@ -1965,31 +1965,10 @@ public final class PhenotypeFlagManager {
         bottomDock.addView(btnApply);
         root.addView(bottomDock);
 
-        final int finalSbHeight = statusBarHeight;
         if (!isLarge) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                root.setOnApplyWindowInsetsListener((v, insets) -> {
-                    int top = finalSbHeight;
-                    int bottom = (int) (14 * density);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        int sbTop = insets.getInsets(WindowInsets.Type.statusBars()).top;
-                        int cutoutTop = insets.getInsets(WindowInsets.Type.displayCutout()).top;
-                        top = Math.max(top, Math.max(sbTop, cutoutTop));
-                        int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                        int cutoutBottom = insets.getInsets(WindowInsets.Type.displayCutout()).bottom;
-                        bottom = Math.max(bottom, Math.max(navBottom, cutoutBottom));
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
-                        top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
-                        bottom = Math.max(bottom, Math.max(insets.getSystemWindowInsetBottom(), insets.getDisplayCutout().getSafeInsetBottom()));
-                    } else {
-                        top = Math.max(top, insets.getSystemWindowInsetTop());
-                        bottom = Math.max(bottom, insets.getSystemWindowInsetBottom());
-                    }
-                    topBar.setPadding(tbPad, top + (int) (8 * density), (int) (10 * density), (int) (8 * density));
-                    bottomDock.setPadding(dPadH, (int) (8 * density), dPadH, bottom + (int) (6 * density));
-                    return insets;
-                });
-            }
+            MorpheUiPrimitives.applyEdgeToEdgeInsets(
+                    root, topBar, null, bottomDock,
+                    tbPad, (int) (8 * density), (int) (14 * density), statusBarHeight);
         }
 
         // Instantiate Adapter

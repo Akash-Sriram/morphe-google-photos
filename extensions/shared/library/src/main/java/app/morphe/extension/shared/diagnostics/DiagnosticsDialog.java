@@ -21,8 +21,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AdapterView;
@@ -474,31 +474,10 @@ public final class DiagnosticsDialog {
         btnClear.addView(ivClear);
         root.addView(bottomDock);
 
-        final int finalSbHeight = statusBarHeight;
         if (!isLarge) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                root.setOnApplyWindowInsetsListener((v, insets) -> {
-                    int top = finalSbHeight;
-                    int bottom = (int) (16 * density);
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        int sbTop = insets.getInsets(WindowInsets.Type.statusBars()).top;
-                        int cutoutTop = insets.getInsets(WindowInsets.Type.displayCutout()).top;
-                        top = Math.max(top, Math.max(sbTop, cutoutTop));
-                        int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                        int cutoutBottom = insets.getInsets(WindowInsets.Type.displayCutout()).bottom;
-                        bottom = Math.max(bottom, Math.max(navBottom, cutoutBottom));
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
-                        top = Math.max(top, insets.getDisplayCutout().getSafeInsetTop());
-                        bottom = Math.max(bottom, Math.max(insets.getSystemWindowInsetBottom(), insets.getDisplayCutout().getSafeInsetBottom()));
-                    } else {
-                        top = Math.max(top, insets.getSystemWindowInsetTop());
-                        bottom = Math.max(bottom, insets.getSystemWindowInsetBottom());
-                    }
-                    topBar.setPadding(padH, top + (int) (8 * density), (int) (10 * density), (int) (8 * density));
-                    bottomDock.setPadding(padH, (int) (6 * density), padH, bottom + (int) (6 * density));
-                    return insets;
-                });
-            }
+            MorpheUiPrimitives.applyEdgeToEdgeInsets(
+                    root, topBar, null, bottomDock,
+                    padH, (int) (8 * density), (int) (16 * density), statusBarHeight);
         }
 
         // ─────────────────────────────────────────────────────────────────────

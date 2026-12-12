@@ -534,6 +534,8 @@ public final class FixRegressionTest {
                 "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/StoryFontResolver.java",
                 "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/FloatingTabBarHelper.java",
                 "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/GmsCoreSupportPatch.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/shared/patches/privacy/SharePrivacyHook.java",
+                "extensions/shared/library/src/main/java/app/morphe/extension/gphotos/usbscanner/UsbScannerConfig.java",
         };
         for (String rel : unbundledHelpers) {
             String src = Files.readString(repoDir.resolve(rel), StandardCharsets.UTF_8);

@@ -1,7 +1,9 @@
 import app.morphe.extension.shared.ByteTrieSearch;
 import app.morphe.extension.shared.StringTrieSearch;
 import app.morphe.extension.shared.patches.CdnAssetDownloader;
+import app.morphe.extension.shared.patches.privacy.CleanShareProvider;
 import app.morphe.extension.shared.patches.privacy.CleanShareScrubber;
+import app.morphe.extension.shared.patches.privacy.SharePrivacyHook;
 import app.morphe.extension.shared.patches.privacy.SharedLinkSanitizer;
 import app.morphe.extension.shared.requests.DynamicLinkRedirectResolver;
 import app.morphe.extension.shared.requests.ExportSafety;
@@ -416,6 +418,87 @@ public final class SecurityRegressionTest {
                 new java.io.ByteArrayInputStream(new byte[]{(byte) 0x89, 'P', 'N', 'G'}),
                 new java.io.ByteArrayOutputStream()),
                 "CleanShareScrubber must return false on non-JPEG streams");
+
+        // SharePrivacyHook & CleanShareProvider integration tests
+        java.nio.file.Path secTmp = java.nio.file.Files.createTempDirectory("morphe-privacy-test");
+        try {
+            android.content.Context pCtx = new android.content.Context(secTmp.toFile(), secTmp.toFile());
+            app.morphe.extension.shared.Utils.setContext(pCtx);
+            SharePrivacyHook.setTestPatchIncludedOverride(true);
+            SharePrivacyHook.setLinkSanitizerEnabled(pCtx, true);
+            SharePrivacyHook.setCleanShareExifEnabled(pCtx, true);
+
+            // Seed readable content URI containing our dirty JPEG
+            android.net.Uri origJpegUri = android.net.Uri.parse("content://com.google.android.apps.photos.media/1");
+            android.net.Uri origPngUri = android.net.Uri.parse("content://com.google.android.apps.photos.media/2");
+            pCtx.getContentResolver().mockReadableUris.put(origJpegUri.toString(), jpegIn.toByteArray());
+            pCtx.getContentResolver().mockReadableUris.put(origPngUri.toString(), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0});
+
+            android.content.Intent sendIntent = new android.content.Intent(android.content.Intent.ACTION_SEND);
+            sendIntent.putExtra(android.content.Intent.EXTRA_STREAM, origJpegUri);
+            sendIntent.putExtra(android.content.Intent.EXTRA_TEXT, "See photo: https://photos.app.goo.gl/xyz?utm_source=copy&key=K9");
+            sendIntent.setClipData(new android.content.ClipData("Share", new String[]{"image/jpeg"},
+                    new android.content.ClipData.Item("https://photos.app.goo.gl/xyz?fbclid=77", null, origJpegUri)));
+
+            android.content.Intent chooser = SharePrivacyHook.createChooser(sendIntent, "Share via");
+            android.content.Intent chosen = chooser.getParcelableExtra(android.content.Intent.EXTRA_INTENT);
+            android.net.Uri cleanUri = chosen.getParcelableExtra(android.content.Intent.EXTRA_STREAM);
+            check(cleanUri != null && cleanUri.toString().startsWith("content://com.google.android.apps.photos.morphe.cleanshare/clean_"),
+                    "createChooser must rewrite EXTRA_STREAM to CleanShareProvider URI: " + cleanUri);
+            check((chosen.getFlags() & android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0,
+                    "Scrubbed intent must grant read URI permission");
+            check("See photo: https://photos.app.goo.gl/xyz?key=K9".equals(chosen.getStringExtra(android.content.Intent.EXTRA_TEXT)),
+                    "createChooser must strip tracking query params from EXTRA_TEXT");
+            check(cleanUri.equals(chosen.getClipData().getItemAt(0).getUri())
+                            && "https://photos.app.goo.gl/xyz".equals(chosen.getClipData().getItemAt(0).getText().toString()),
+                    "ClipData inside chooser intent must share scrubbed URI and sanitized link");
+
+            // Verify scrubbed bytes through CleanShareProvider
+            CleanShareProvider provider = new CleanShareProvider();
+            provider.attachInfoForTest(pCtx);
+            android.os.ParcelFileDescriptor pfd = provider.openFile(cleanUri, "r");
+            byte[] provBytes = java.nio.file.Files.readAllBytes(pfd.file.toPath());
+            String provAscii = new String(provBytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+            check(!provAscii.contains("GPS_SECRET_LAT") && !provAscii.contains("MOTION_VIDEO_TRAILER"),
+                    "CleanShareProvider file must have zero EXIF GPS or trailing Motion video");
+
+            // Traversal and write-mode guards on CleanShareProvider
+            boolean blockedWrite = false;
+            try { provider.openFile(cleanUri, "w"); } catch (SecurityException expected) { blockedWrite = true; }
+            check(blockedWrite, "CleanShareProvider must reject writable openFile modes");
+            boolean blockedTraversal = false;
+            try {
+                provider.openFile(android.net.Uri.parse("content://com.google.android.apps.photos.morphe.cleanshare/..%2Fescape.jpg"), "r");
+            } catch (java.io.FileNotFoundException expected) {
+                blockedTraversal = true;
+            }
+            check(blockedTraversal, "CleanShareProvider must reject path traversal URIs");
+
+            // ACTION_SEND_MULTIPLE: JPEG scrubbed, PNG left unchanged
+            android.content.Intent multi = new android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE);
+            java.util.ArrayList<android.net.Uri> list = new java.util.ArrayList<>(java.util.Arrays.asList(origJpegUri, origPngUri));
+            multi.putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, list);
+            SharePrivacyHook.sanitizeIntentInPlace(multi);
+            java.util.ArrayList<android.net.Uri> outList = multi.getParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM);
+            check(outList.size() == 2
+                            && outList.get(0).toString().contains(".morphe.cleanshare/")
+                            && origPngUri.equals(outList.get(1)),
+                    "ACTION_SEND_MULTIPLE must scrub JPEGs while preserving non-JPEG URIs");
+
+            // Clipboard setPrimaryClip sanitization
+            android.content.ClipboardManager cm = new android.content.ClipboardManager();
+            SharePrivacyHook.setPrimaryClip(cm, android.content.ClipData.newPlainText(
+                    "link", "https://photos.google.com/share/S?si=BAD&igsh=BAD&invite=OK"));
+            check("https://photos.google.com/share/S?invite=OK".equals(cm.getPrimaryClip().getItemAt(0).getText().toString()),
+                    "setPrimaryClip must strip tracking params cleanly");
+
+            SharePrivacyHook.setTestPatchIncludedOverride(null);
+            app.morphe.extension.shared.Utils.setContext(null);
+        } finally {
+            java.nio.file.Files.walk(secTmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                try { java.nio.file.Files.deleteIfExists(p); } catch (Exception ignored) {}
+            });
+        }
 
         System.out.println("Passed " + checks + " security checks (no network).");
     }

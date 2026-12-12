@@ -210,6 +210,75 @@
       ]
     },
     {
+      "name": "External storage & USB media scanner",
+      "description": "High-speed 2-phase USB pendrive & external storage media scanner for Google Photos with built-in SAF folder picker UI in Photos Settings, instant replug restore, passthrough zero-overhead default mode, LRU SAF cache, and >200MB video support.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "com.google.android.apps.photos",
+          "name": "Google Photos",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FC3F3C",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "8.3.0.1035852144",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1034681970",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1032258758",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": [
+        {
+          "key": "bypass200MbLimit",
+          "title": "Bypass 200MB backup file size limit",
+          "description": "Raises scanner max file size to 10 GiB and replaces hardcoded 200 MiB (209715200L) DEX constants if present.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
+        {
+          "key": "alwaysMirrorMediaStore",
+          "title": "Always mirror native MediaStore",
+          "description": "Off (recommended): zero-overhead passthrough until a USB/SAF/custom folder is added. On: always mirror MediaStore (for broken OS MediaStore devices).",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": false,
+          "values": null
+        },
+        {
+          "key": "customScanRoots",
+          "title": "Custom scan folders (optional)",
+          "description": "Semicolon- or newline-separated absolute directory paths to scan directly (e.g., /storage/usb0/DVR).",
+          "required": false,
+          "type": "kotlin.String",
+          "default": "",
+          "values": null
+        }
+      ]
+    },
+    {
       "name": "Floating tab bar",
       "description": "Enables Floating Menu Bar style switching (Stock / Compact / Minimal), adjustable both at patch time and inside Morphe Settings.",
       "default": true,
@@ -453,6 +522,47 @@
       ]
     },
     {
+      "name": "Remove telemetry & analytics",
+      "description": "Strips AD_ID permission and Primes/Install analytics receivers and disables HTTP/Firebase telemetry metadata while keeping backups and notifications working.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "com.google.android.apps.photos",
+          "name": "Google Photos",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FC3F3C",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "8.3.0.1035852144",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1034681970",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1032258758",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
       "name": "Restore Made for You & creation downloads",
       "description": "Restores the Made for You carousel in the Create tab and enables local saving of Creations and Stories without cloud upload.",
       "default": true,
@@ -583,6 +693,7 @@
           "default": "auto",
           "values": {
             "Auto (Follows backup quality)": "auto",
+            "Hybrid (Pixel XL 4K + Pixel 10 AI)": "hybrid-4k-ai",
             "Pixel XL (Original quality)": "pixel-xl",
             "Pixel 5 (Storage saver)": "pixel-5",
             "Original device (Disabled)": "original"

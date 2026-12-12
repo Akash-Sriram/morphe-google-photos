@@ -151,6 +151,65 @@ assert "cam_no_lm_row" in main_no_lm and "cloud_syncing" in main_no_lm, main_no_
 main_excl_hide_cam = keys(queries["SQL_MAIN_GRID_EXCL_HIDE_CAM"])
 assert "cam_no_lm_row" not in main_excl_hide_cam and "cloud_syncing" in main_excl_hide_cam, main_excl_hide_cam
 
+# Verify local_media filename + capture_timestamp (+-2000ms) fallback query matching StorageScanner.java
+local_conn = sqlite3.connect(":memory:")
+local_conn.executescript("""
+CREATE TABLE local_media (
+    dedup_key TEXT,
+    content_uri TEXT,
+    filename TEXT,
+    capture_timestamp INTEGER,
+    size_bytes INTEGER,
+    width INTEGER,
+    height INTEGER,
+    state INTEGER
+);
+INSERT INTO local_media VALUES ("dk_exact", "content://media/external/images/media/101", "IMG_20250101.jpg", 1735732801500, 4096, 4000, 3000, 0);
+INSERT INTO local_media VALUES ("dk_stale", "content://media/external/images/media/102", "IMG_20250101.jpg", 1735732805000, 4096, 4000, 3000, 0);
+INSERT INTO local_media VALUES ("dk_deleted", "content://media/external/images/media/103", "IMG_20250101.jpg", 1735732800500, 4096, 4000, 3000, 2);
+""")
+target_ms = 1735732800000
+rows = local_conn.execute(
+    "SELECT content_uri, capture_timestamp, size_bytes, width, height FROM local_media "
+    "WHERE filename = ? AND capture_timestamp BETWEEN ? AND ? AND (state IS NULL OR state = 0) LIMIT 16",
+    ("IMG_20250101.jpg", target_ms - 2000, target_ms + 2000),
+).fetchall()
+assert len(rows) == 1 and rows[0][0] == "content://media/external/images/media/101", f"Unexpected local_media fallback match: {rows}"
+
+# Verify LibraryCarry metadata snapshot SQLite queries against remote_media, collections, and shared_media
+carry_conn = sqlite3.connect(":memory:")
+carry_conn.executescript("""
+CREATE TABLE collections (collection_media_key TEXT);
+CREATE TABLE remote_media (dedup_key TEXT, is_favorite INTEGER, is_archived INTEGER, collection_id TEXT, trash_timestamp INTEGER, state INTEGER);
+CREATE TABLE shared_media (dedup_key TEXT, collection_id TEXT);
+INSERT INTO collections VALUES ("ALBUM_A"), ("ALBUM_B");
+INSERT INTO remote_media VALUES ("dk_carry", 1, 0, "ALBUM_A", 0, 0);
+INSERT INTO remote_media VALUES ("dk_carry", 0, 1, "ALBUM_TRASHED", 1735732800000, 0);
+INSERT INTO remote_media VALUES ("dk_carry", 0, 0, "NON_COLLECTION_BUCKET", 0, 0);
+INSERT INTO shared_media VALUES ("dk_carry", "SHARED_ALBUM_1");
+""")
+fav, arch = carry_conn.execute(
+    "SELECT MAX(is_favorite), MAX(is_archived) FROM remote_media WHERE dedup_key = ?", ("dk_carry",)
+).fetchone()
+assert fav == 1 and arch == 1, f"Expected favorite+archived flags, got ({fav}, {arch})"
+private_albums = [r[0] for r in carry_conn.execute(
+    "SELECT DISTINCT collection_id FROM remote_media WHERE dedup_key = ? "
+    "AND collection_id IS NOT NULL AND collection_id != ? "
+    "AND (trash_timestamp IS NULL OR trash_timestamp = 0) AND (state IS NULL OR state = 0) "
+    "AND collection_id IN (SELECT collection_media_key FROM collections)",
+    ("dk_carry", ""),
+).fetchall()]
+assert private_albums == ["ALBUM_A"], f"Expected only active collection ALBUM_A, got {private_albums}"
+shared_albums = [r[0] for r in carry_conn.execute(
+    "SELECT DISTINCT collection_id FROM shared_media WHERE dedup_key = ? "
+    "AND collection_id IS NOT NULL AND collection_id != ?",
+    ("dk_carry", ""),
+).fetchall()]
+assert shared_albums == ["SHARED_ALBUM_1"], f"Expected SHARED_ALBUM_1, got {shared_albums}"
+local_conn.close()
+carry_conn.close()
+print("Passed 5 local_media + LibraryCarry SQLite assertions.")
+
 print("Passed 25 SQLite end-to-end timeline assertions.")
 '
 else

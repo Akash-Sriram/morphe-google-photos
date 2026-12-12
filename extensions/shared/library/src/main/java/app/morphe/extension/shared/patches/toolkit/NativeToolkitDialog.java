@@ -1538,31 +1538,32 @@ public class NativeToolkitDialog {
                 labels[i] = rules[i].label;
                 if (rules[i] == activeKeepRuleRef[0]) checked = i;
             }
-            new android.app.AlertDialog.Builder(activity)
-                    .setTitle("Keep one item per duplicate set")
-                    .setSingleChoiceItems(labels, checked, (dlg, which) -> {
-                        DuplicateFinder.KeepRule chosen = rules[which];
-                        activeKeepRuleRef[0] = chosen;
-                        DuplicateFinder.ScanState st = DuplicateFinder.getLastScanState();
-                        if (st != null && !st.clusters.isEmpty()) {
-                            List<StorageScanner.MediaItem> reranked =
-                                    DuplicateFinder.applyKeepRule(st.clusters, chosen);
-                            DuplicateFinder.setLastScanState(new DuplicateFinder.ScanState(
-                                    st.accountId, st.threshold, st.compareLimit,
-                                    chosen, st.clusters, st.scannedAtMs));
-                            allQueriedItems = new ArrayList<>(reranked);
-                            selectedMediaKeys.clear();
-                            for (StorageScanner.MediaItem it : allQueriedItems) {
-                                if (it.isDuplicate) {
-                                    selectedMediaKeys.add(getItemKey(it));
+            MorpheUiPrimitives.showStyledAlertDialog(
+                    activity,
+                    new android.app.AlertDialog.Builder(activity)
+                            .setTitle("Keep one item per duplicate set")
+                            .setSingleChoiceItems(labels, checked, (dlg, which) -> {
+                                DuplicateFinder.KeepRule chosen = rules[which];
+                                activeKeepRuleRef[0] = chosen;
+                                DuplicateFinder.ScanState st = DuplicateFinder.getLastScanState();
+                                if (st != null && !st.clusters.isEmpty()) {
+                                    List<StorageScanner.MediaItem> reranked =
+                                            DuplicateFinder.applyKeepRule(st.clusters, chosen);
+                                    DuplicateFinder.setLastScanState(new DuplicateFinder.ScanState(
+                                            st.accountId, st.threshold, st.compareLimit,
+                                            chosen, st.clusters, st.scannedAtMs));
+                                    allQueriedItems = new ArrayList<>(reranked);
+                                    selectedMediaKeys.clear();
+                                    for (StorageScanner.MediaItem it : allQueriedItems) {
+                                        if (it.isDuplicate) {
+                                            selectedMediaKeys.add(getItemKey(it));
+                                        }
+                                    }
+                                    renderCurrentItems.run();
                                 }
-                            }
-                            renderCurrentItems.run();
-                        }
-                        dlg.dismiss();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+                                dlg.dismiss();
+                            })
+                            .setNegativeButton("Cancel", null));
         });
 
         btnSelectAll.setOnClickListener(v -> {

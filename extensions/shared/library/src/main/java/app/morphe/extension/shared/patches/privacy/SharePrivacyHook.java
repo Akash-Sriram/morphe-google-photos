@@ -31,11 +31,19 @@ public final class SharePrivacyHook {
     private static final String KEY_LINK_SANITIZER = "link_sanitizer_enabled";
     private static final String KEY_CLEAN_SHARE_EXIF = "clean_share_exif_enabled";
 
+    private static volatile Boolean testPatchIncludedOverride = null;
+
     private SharePrivacyHook() {}
 
     /** Replaced at patch time by PhotosPrivacyPatch. */
     public static boolean isPatchIncluded() {
+        Boolean override = testPatchIncludedOverride;
+        if (override != null) return override;
         return false;
+    }
+
+    public static void setTestPatchIncludedOverride(Boolean override) {
+        testPatchIncludedOverride = override;
     }
 
     public static boolean isLinkSanitizerEnabled(Context context) {

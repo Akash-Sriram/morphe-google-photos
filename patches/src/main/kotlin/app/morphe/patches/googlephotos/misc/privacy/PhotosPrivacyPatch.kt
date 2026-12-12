@@ -7,6 +7,7 @@ import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
 import app.morphe.patches.googlephotos.misc.flags.settingsPatch
+import app.morphe.patches.googlephotos.misc.gms.HomeActivityOnCreateFingerprint
 import app.morphe.patches.shared.compat.AppCompatibilities
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.setExtensionIsPatchIncluded
@@ -21,6 +22,9 @@ import java.util.logging.Logger
 private const val SHARE_PRIVACY_HOOK_CLASS =
     "Lapp/morphe/extension/shared/patches/privacy/SharePrivacyHook;"
 
+private const val PRIVACY_SHIELD_HELPER_CLASS =
+    "Lapp/morphe/extension/shared/patches/privacy/PrivacyShieldHelper;"
+
 private const val CLEAN_SHARE_PROVIDER_CLASS =
     "app.morphe.extension.shared.patches.privacy.CleanShareProvider"
 
@@ -29,6 +33,21 @@ private val privacyResourcePatch = resourcePatch {
         document("AndroidManifest.xml").use { doc ->
             val manifest = doc.getElementsByTagName("manifest").item(0) as Element
             val application = doc.getElementsByTagName("application").item(0) as Element
+
+            val existingPerms = manifest.getElementsByTagName("uses-permission")
+            var hasUseBiometric = false
+            for (i in 0 until existingPerms.length) {
+                val el = existingPerms.item(i) as? Element ?: continue
+                if (el.getAttribute("android:name") == "android.permission.USE_BIOMETRIC") {
+                    hasUseBiometric = true
+                    break
+                }
+            }
+            if (!hasUseBiometric) {
+                val perm = doc.createElement("uses-permission")
+                perm.setAttribute("android:name", "android.permission.USE_BIOMETRIC")
+                manifest.insertBefore(perm, application)
+            }
 
             val existingProviders = application.getElementsByTagName("provider")
             for (i in 0 until existingProviders.length) {
@@ -62,6 +81,11 @@ val photosPrivacyPatch = bytecodePatch(
 
     execute {
         setExtensionIsPatchIncluded(SHARE_PRIVACY_HOOK_CLASS)
+
+        HomeActivityOnCreateFingerprint.method.addInstruction(
+            0,
+            "invoke-static { p0 }, $PRIVACY_SHIELD_HELPER_CLASS->ensureLifecycleRegistered(Landroid/app/Activity;)V",
+        )
 
         var chooserHooks = 0
         var clipHooks = 0

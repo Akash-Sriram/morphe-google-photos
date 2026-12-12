@@ -17,6 +17,12 @@ public final class MediaStore {
             public static final Uri EXTERNAL_CONTENT_URI = Uri.parse("content://media/external/images/media");
         }
     }
+    public static final class Files {
+        public interface FileColumns {
+            int MEDIA_TYPE_IMAGE = 1;
+            int MEDIA_TYPE_VIDEO = 3;
+        }
+    }
     public static final class Video {
         public static final class Media {
             public static final Uri EXTERNAL_CONTENT_URI = Uri.parse("content://media/external/video/media");

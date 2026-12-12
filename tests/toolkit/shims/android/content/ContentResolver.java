@@ -145,4 +145,10 @@ public class ContentResolver {
         byte[] data = mockReadableUris.get(uri.toString());
         return data != null ? new ByteArrayInputStream(data) : null;
     }
+
+    public java.util.List<UriPermission> getPersistedUriPermissions() {
+        return java.util.Collections.emptyList();
+    }
+
+    public void releasePersistableUriPermission(Uri uri, int modeFlags) {}
 }

@@ -12,11 +12,11 @@
 ## 🎯 Supported Google Photos Versions
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/releases/tag/v1.20.0-dev.7)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**13 patches** across **1 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/releases/tag/v1.20.0-dev.7)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**16 patches** across **1 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
-| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 13 | `8.3.0.1032258758` (stable)<br><sub>+ 2 experimental (`8.3`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
+| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 16 | `8.3.0.1032258758` (stable)<br><sub>+ 2 experimental (`8.3`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
 <!-- PATCHES_END -->
 
 <details>
@@ -32,21 +32,23 @@
 
 ## 🧩 Modular Patches (`v1.20.0-dev`)
 
-Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been unbundled into **13 independently selectable patches** (`11` enabled by default, `2` optional):
+Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been unbundled into **16 independently selectable patches** (`14` enabled by default, `2` optional):
 
-* **Modular & standalone:** Core capabilities (`Spoof features`, `GmsCore support`, `DCIM & backup folder control`, `Floating tab bar`, `Story fonts & Memory carousel`) work cleanly even without `Morphe settings`.
+* **Modular & standalone:** Core capabilities (`Spoof features`, `GmsCore support`, `Remove telemetry & analytics`, `DCIM & backup folder control`, `Floating tab bar`, `Story fonts & Memory carousel`) work cleanly even without `Morphe settings`.
 * **Stock-aligned defaults with control:** Features like `Upload photos only` and `Auto-download AI models` preserve stock behavior by default while letting you enable or customize them at patch time or inside **Morphe Settings**.
 
 | Patch | Default | Key Options | Summary |
 |---|:---:|---|---|
-| **Spoof features** | `ON` | `default-profile` (`auto`) | Spoofs Pixel XL / Pixel 5 device identity for unlimited backup, includes Exynos video encoder fixes, and works standalone. |
+| **Spoof features** | `ON` | `default-profile` (`auto`) | Spoofs Pixel XL / Pixel 5 / **Hybrid 4K + Pixel 10 AI** device identity for unlimited backup & AI editing, includes Exynos video encoder fixes, and works standalone. |
 | **GmsCore support** | `ON` | `package-name` (`app.morphe.android.apps.photos`) | Non-root MicroG / GmsCore operation, push notification channel & GNP routing, dynamic links fallback, and account avatar sync. |
 | **Morphe settings** | `ON` | — | Adds the Material 3 **Morphe Control Hub** inside Google Photos Settings with live search, hub switcher, and crash diagnostics. |
 | **DCIM & backup folder control** | `ON` | `photos-only-backup` (`toggle-off`) | Decouples `DCIM/Camera` auto-backup, restores per-folder backup toggles & badges, and optionally adds *Upload photos only*. |
+| **External storage & USB media scanner** | `ON` | `bypass-200mb-limit` (`true`), `custom-scan-roots`, `always-mirror-default` (`false`) | Discovers & mirrors USB OTG / SD card / `Android/media` folders via passthrough MediaStore & SAF, accelerates device-folder SQLite queries, and raises the 200 MiB backup ceiling to 10 GiB. |
 | **Timeline folder filter** | `ON` | — | Per-folder allowlist / hide-selected-folders filter for the main Photos timeline with instant grid cache invalidation. |
 | **Restore Made for You & creation downloads** | `ON` | — | Restores the Made for You carousel in the Create tab and exports Creations & Stories locally to `Pictures/Google Photos`. |
-| **Google Photos toolkit** | `ON` | — | 100% Native Media Toolkit, Storage & Cache Cleaner, Safe Offload, and resumable Batch Export Queue. |
-| **Share privacy & EXIF scrubber** | `ON` | — | Strips tracking parameters (`utm_*`, `fbclid`, `gclid`, `si`, `igsh`) from shared links and losslessly scrubs EXIF/GPS/XMP/IPTC & Motion trailers on outgoing JPEG shares. |
+| **Google Photos toolkit** | `ON` | — | 100% Native Media Toolkit, Storage & Cache Cleaner, Safe Offload, 50k Duplicate Finder, and resumable Batch Export Queue. |
+| **Share privacy & EXIF scrubber** | `ON` | — | Strips tracking parameters (`utm_*`, `fbclid`, `gclid`, `si`, `igsh`), losslessly scrubs EXIF/GPS/XMP/IPTC & Motion trailers on outgoing shares, and adds Biometric App Lock & `FLAG_SECURE` Recents Shield. |
+| **Remove telemetry & analytics** | `ON` | — | Strips `AD_ID` permission and Primes/Install analytics receivers and disables Firelog/Phenotype/Crashlytics telemetry metadata. |
 | **Phenotype flag manager** | `ON` | `apply-curated-presets` (`true`) | In-app Phenotype flag search/override manager with curated UI, AI Search, and Editor presets. |
 | **Floating tab bar** | `ON` | `default-mode` (`stock`) | Switches the bottom Floating Menu Bar between **Stock**, **Compact**, and **Minimal** (icon-only) modes. |
 | **Story fonts & Memory carousel** | `ON` | — | Preloads Google Sans story fonts for Skottie rendering and enables Memory carousel typography & styling. |
@@ -59,7 +61,8 @@ Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been 
 
 | Patch | Option Key | Default | Values / Notes |
 |---|---|---|---|
-| **Spoof features** | `default-profile` | `auto` | `auto` (Follows backup quality), `pixel-xl` (Original quality), `pixel-5` (Storage saver), `original` (Disabled) |
+| **Spoof features** | `default-profile` | `auto` | `auto` (Follows backup quality), `hybrid-4k-ai` (Pixel XL backup + Pixel 10 Pro XL AI), `pixel-xl` (Original quality), `pixel-5` (Storage saver), `original` (Disabled) |
+| **External storage & USB media scanner** | `bypass-200mb-limit`, `custom-scan-roots`, `always-mirror-default` | `true`, `""`, `false` | Controls >200 MiB (up to 10 GiB) backup limit lift, custom volume scan roots, and passthrough vs persistent MediaStore mirroring |
 | **GmsCore support** | `package-name` | `app.morphe.android.apps.photos` | Presets: `app.morphe.android.apps.photos`, `com.google.android.apps.photos`, `app.morphe.android.apps.photos.clone` (or custom) |
 | **DCIM & backup folder control** | `photos-only-backup` | `toggle-off` | `toggle-off` (In Morphe Settings, OFF by default), `toggle-on` (In Morphe Settings, ON by default), `disabled` (Stock) |
 | **Floating tab bar** | `default-mode` | `stock` | `stock` (Classic text labels), `compact` (Unselected tabs as icons), `icon_only` (Icon only) |
@@ -150,15 +153,9 @@ See [COMMANDS.md](COMMANDS.md) for release, ADB deployment, and binding verifica
 
 ---
 
-## 🙏 Credits & Acknowledgements
+## License
 
-| Project | Author | Contribution |
-|---|---|---|
-| **[De-Vanced](https://github.com/RookieEnough/De-Vanced)** | [RookieEnough](https://github.com/RookieEnough) | Original foundation and inspiration for Google Photos patching |
-| **[GMS-Flags-Reborn](https://github.com/polodarb/GMS-Flags-Reborn)** | [polodarb](https://github.com/polodarb) | In-app Phenotype flag manipulation concepts and flag databases |
-| **[XposedPhotosFIX](https://github.com/RevealedSoulEven/XposedPhotosFIX)** | [RevealedSoulEven](https://github.com/RevealedSoulEven) | DCIM and selective folder backup decoupling implementations |
-| **[Google-Photos-Toolkit](https://github.com/xob0t/Google-Photos-Toolkit)** | [xob0t](https://github.com/xob0t) | Media management utilities and batch creation tools |
-| **[MorpheApp](https://github.com/MorpheApp)** | [Morphe](https://github.com/MorpheApp) | Core patch engine, runtime extensions, and patcher ecosystem |
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0) with Section 7 terms — see [NOTICE](NOTICE) and [LICENSE](LICENSE) in this repository.
 
 ---
 

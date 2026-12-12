@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.widget.Toast;
+import app.morphe.extension.shared.settings.MorpheUiPrimitives;
 
 public final class AllFilesPermission {
     private AllFilesPermission() {}
@@ -18,7 +19,8 @@ public final class AllFilesPermission {
             confirmedAction.run();
             return;
         }
-        new AlertDialog.Builder(activity).setTitle("Move local media to Locked Folder")
+        MorpheUiPrimitives.showStyledAlertDialog(activity,
+            new AlertDialog.Builder(activity).setTitle("Move local media to Locked Folder")
             .setMessage("This move needs access to files in shared storage. Android's All files access also permits access to documents there. You can revoke it afterwards in Settings. Return here to continue this move once.")
             .setNegativeButton("Cancel", null).setPositiveButton("Open Settings", (dialog, button) -> {
                 Application.ActivityLifecycleCallbacks callback = new Application.ActivityLifecycleCallbacks() {
@@ -42,6 +44,6 @@ public final class AllFilesPermission {
                     activity.getApplication().unregisterActivityLifecycleCallbacks(callback);
                     Toast.makeText(activity, "File access settings unavailable", Toast.LENGTH_LONG).show();
                 }
-            }).show();
+            }));
     }
 }

@@ -96,34 +96,106 @@ public final class MorpheUiPrimitives {
     public static void applyEdgeToEdgeInsets(View root, View topBar, View scrollTarget,
                                              int sidePadPx, int topBasePadPx,
                                              int bottomBasePadPx, int fallbackStatusPx) {
-        if (root == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-            root.setOnApplyWindowInsetsListener((v, insets) -> {
-                int top = fallbackStatusPx;
-                int bottom = 0;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    int sbTop = insets.getInsets(WindowInsets.Type.statusBars()).top;
-                    int cutoutTop = insets.getInsets(WindowInsets.Type.displayCutout()).top;
-                    top = Math.max(top, Math.max(sbTop, cutoutTop));
-                    int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
-                    int cutoutBottom = insets.getInsets(WindowInsets.Type.displayCutout()).bottom;
-                    bottom = Math.max(navBottom, cutoutBottom);
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
-                    top = Math.max(top, Math.max(insets.getSystemWindowInsetTop(), insets.getDisplayCutout().getSafeInsetTop()));
-                    bottom = Math.max(insets.getSystemWindowInsetBottom(), insets.getDisplayCutout().getSafeInsetBottom());
-                } else {
-                    top = Math.max(top, insets.getSystemWindowInsetTop());
-                    bottom = insets.getSystemWindowInsetBottom();
+        applyEdgeToEdgeInsets(root, topBar, scrollTarget, null,
+                sidePadPx, topBasePadPx, bottomBasePadPx, fallbackStatusPx);
+    }
+
+    public static void applyEdgeToEdgeInsets(View root, View topBar, View scrollTarget, View bottomDock,
+                                             int sidePadPx, int topBasePadPx,
+                                             int bottomBasePadPx, int fallbackStatusPx) {
+        if (root == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT_WATCH) return;
+        final int barLeft = topBar != null && topBar.getPaddingLeft() > 0 ? topBar.getPaddingLeft() : sidePadPx;
+        final int barRight = topBar != null && topBar.getPaddingRight() > 0 ? topBar.getPaddingRight() : sidePadPx;
+        final int barBottom = topBar != null ? Math.max(topBar.getPaddingBottom(), topBasePadPx) : topBasePadPx;
+        final int dockLeft = bottomDock != null ? bottomDock.getPaddingLeft() : sidePadPx;
+        final int dockTop = bottomDock != null ? bottomDock.getPaddingTop() : 0;
+        final int dockRight = bottomDock != null ? bottomDock.getPaddingRight() : sidePadPx;
+        final int[] loc = new int[2];
+        final int[] lastTop = new int[]{0};
+
+        Runnable applyTop = () -> {
+            if (topBar == null) return;
+            root.getLocationInWindow(loc);
+            int desiredTop = Math.max(0, lastTop[0] - loc[1]) + topBasePadPx;
+            if (topBar.getPaddingTop() != desiredTop) {
+                topBar.setPadding(barLeft, desiredTop, barRight, barBottom);
+            }
+        };
+
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top = fallbackStatusPx;
+            int bottom = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                int sbTop = insets.getInsets(WindowInsets.Type.statusBars()).top;
+                int cutoutTop = insets.getInsets(WindowInsets.Type.displayCutout()).top;
+                top = Math.max(top, Math.max(sbTop, cutoutTop));
+                int navBottom = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                int cutoutBottom = insets.getInsets(WindowInsets.Type.displayCutout()).bottom;
+                bottom = Math.max(navBottom, cutoutBottom);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && insets.getDisplayCutout() != null) {
+                top = Math.max(top, Math.max(insets.getSystemWindowInsetTop(), insets.getDisplayCutout().getSafeInsetTop()));
+                bottom = Math.max(insets.getSystemWindowInsetBottom(), insets.getDisplayCutout().getSafeInsetBottom());
+            } else {
+                top = Math.max(top, insets.getSystemWindowInsetTop());
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            lastTop[0] = top;
+            applyTop.run();
+            if (scrollTarget != null) {
+                scrollTarget.setPadding(sidePadPx, scrollTarget.getPaddingTop(), sidePadPx, bottom + bottomBasePadPx);
+            }
+            if (bottomDock != null) {
+                bottomDock.setPadding(dockLeft, dockTop, dockRight, bottom + bottomBasePadPx);
+            }
+            return insets;
+        });
+        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (lastTop[0] > 0) applyTop.run();
+        });
+    }
+
+    public static android.app.AlertDialog showStyledAlertDialog(Context context, android.app.AlertDialog.Builder builder) {
+        android.app.AlertDialog dialog = builder.create();
+        styleAlertDialog(context, dialog);
+        dialog.show();
+        applyAlertDialogButtonColors(context, dialog);
+        return dialog;
+    }
+
+    public static void styleAlertDialog(Context context, android.app.AlertDialog dialog) {
+        if (dialog == null) return;
+        Window win = dialog.getWindow();
+        View decor = win != null ? win.getDecorView() : null;
+        if (decor != null) {
+            decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    applyAlertDialogButtonColors(context, dialog);
                 }
-                if (topBar != null) {
-                    topBar.setPadding(sidePadPx, top + topBasePadPx, sidePadPx, topBasePadPx);
-                }
-                if (scrollTarget != null) {
-                    scrollTarget.setPadding(sidePadPx, scrollTarget.getPaddingTop(), sidePadPx, bottom + bottomBasePadPx);
-                }
-                return insets;
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {}
             });
         }
+    }
+
+    private static void applyAlertDialogButtonColors(Context context, android.app.AlertDialog dialog) {
+        try {
+            Theme palette = Theme.get(context);
+            int disabled = (palette.textSecondary & 0x00FFFFFF) | 0x61000000;
+            int[][] states = new int[][]{
+                    new int[]{-android.R.attr.state_enabled},
+                    new int[0]
+            };
+            ColorStateList pos = new ColorStateList(states, new int[]{disabled, palette.primary});
+            ColorStateList sec = new ColorStateList(states, new int[]{disabled, palette.textSecondary});
+            android.widget.Button bPos = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+            android.widget.Button bNeg = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+            android.widget.Button bNeu = dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
+            if (bPos != null) bPos.setTextColor(pos);
+            if (bNeg != null) bNeg.setTextColor(sec);
+            if (bNeu != null) bNeu.setTextColor(sec);
+        } catch (Throwable ignored) {}
     }
 
     public static int resolveFallbackStatusBarHeight(Activity activity, float density) {

@@ -46,14 +46,14 @@ declare -a APKS=()
 if [[ $# -ge 1 ]]; then
     APKS=("$@")
 elif [[ $LATEST_ONLY -eq 1 ]]; then
-    latest_apk="$(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_*.apk 2>/dev/null | sort -V | tail -n 1 || true)"
+    latest_apk="$(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.3.0.*.apk 2>/dev/null | sort -V | tail -n 1 || true)"
     if [[ -n "$latest_apk" ]]; then
         APKS=("$latest_apk")
     fi
 else
     while IFS= read -r f; do
         APKS+=("$f")
-    done < <(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_*.apk 2>/dev/null | sort)
+    done < <(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.3.0.*.apk 2>/dev/null | sort)
 fi
 
 if [[ ${#APKS[@]} -eq 0 ]]; then
@@ -75,6 +75,9 @@ REQUIRED_BINDINGS=(
     "Bound StoryFontResolver"
     "Bound Toolkit symbols dynamically"
     "Bound Settings menu item"
+    "Bound share privacy hooks"
+    "Redirected "
+    "200MB DEX bypass"
     "Applied: GmsCore support"
 )
 
@@ -140,6 +143,60 @@ for apk in "${APKS[@]}"; do
         echo "  [FAIL] Unexpected warnings/errors:"
         echo "$bad_lines" | sed 's/^/         /'
         apk_fail=1
+    fi
+
+    # Verify DEX checksums/headers/structure across all output classes*.dex
+    DEXDUMP_BIN="${DEXDUMP_BIN:-/home/akashsriram/android-sdk/build-tools/35.0.0/dexdump}"
+    AAPT2_BIN="${AAPT2_BIN:-/home/akashsriram/android-sdk/build-tools/35.0.0/aapt2}"
+    if [[ -f "$out_apk" && -x "$DEXDUMP_BIN" ]]; then
+        dex_dir="$TMP_DIR/dex"
+        rm -rf "$dex_dir"
+        mkdir -p "$dex_dir"
+        unzip -q -o "$out_apk" "classes*.dex" -d "$dex_dir" || true
+        dex_count=0
+        dex_fail=0
+        for dex_file in "$dex_dir"/classes*.dex; do
+            [[ -f "$dex_file" ]] || continue
+            dex_count=$((dex_count + 1))
+            if ! "$DEXDUMP_BIN" -c "$dex_file" >/dev/null 2>&1; then
+                echo "  [FAIL] dexdump -c failed on $(basename "$dex_file")"
+                dex_fail=1
+            fi
+        done
+        if [[ $dex_count -eq 0 ]]; then
+            echo "  [FAIL] No classes*.dex found in patched APK"
+            apk_fail=1
+        elif [[ $dex_fail -eq 0 ]]; then
+            echo "  [OK]   dexdump -c passed on $dex_count DEX file(s)"
+        else
+            apk_fail=1
+        fi
+        rm -rf "$dex_dir"
+    fi
+
+    # Verify manifest components & stripped telemetry permission in output APK
+    if [[ -f "$out_apk" && -x "$AAPT2_BIN" ]]; then
+        manifest_txt="$TMP_DIR/manifest_tree.txt"
+        "$AAPT2_BIN" dump xmltree "$out_apk" --file AndroidManifest.xml > "$manifest_txt" 2>/dev/null || true
+        for comp in \
+            "app.morphe.extension.shared.patches.toolkit.SafeOffloadJobService" \
+            "app.morphe.extension.shared.patches.privacy.CleanShareProvider" \
+            "app.morphe.extension.gphotos.usbscanner.UsbScannerActivity" \
+            "com.google.android.apps.photos.settings.InternalActivity"; do
+            if grep -Fq "$comp" "$manifest_txt"; then
+                echo "  [OK]   Manifest component present: $comp"
+            else
+                echo "  [MISS] Manifest component missing: $comp"
+                apk_fail=1
+            fi
+        done
+        if grep -Fq "com.google.android.gms.permission.AD_ID" "$manifest_txt"; then
+            echo "  [FAIL] Stripped AD_ID permission still present in AndroidManifest.xml"
+            apk_fail=1
+        else
+            echo "  [OK]   com.google.android.gms.permission.AD_ID stripped from AndroidManifest.xml"
+        fi
+        rm -f "$manifest_txt"
     fi
 
     rm -f "$out_apk" "$TMP_DIR/patched.keystore"

@@ -11,6 +11,8 @@ find "$shim_dir" -name '*.java' > "$test_classes/sources.list"
 cat >> "$test_classes/sources.list" <<EOF
 $src_dir/patches/flags/PhotoFlagsRegistry.java
 $src_dir/patches/PhenotypeSeedData.java
+$src_dir/patches/DeviceSpoofHelper.java
+$repo_dir/extensions/shared/library/src/main/java/app/morphe/extension/gphotos/usbscanner/UsbScannerConfig.java
 $src_dir/settings/PhotosPalette.java
 $src_dir/requests/ExportSafety.java
 $src_dir/requests/TrustedGoogleMedia.java
@@ -31,6 +33,7 @@ $repo_dir/tests/toolkit/FlagsAndSeederTest.java
 $repo_dir/tests/toolkit/ExportLedgerTest.java
 $repo_dir/tests/toolkit/ExportEngineTest.java
 $repo_dir/tests/toolkit/GovernorAndSimilarityTest.java
+$repo_dir/tests/toolkit/UsbAndSpoofTest.java
 EOF
 
 javac --release 17 -Xlint:all,-serial,-processing,-deprecation -d "$test_classes" @"$test_classes/sources.list"
@@ -40,3 +43,4 @@ java -cp "$test_classes" FlagsAndSeederTest
 java -cp "$test_classes" ExportLedgerTest
 java -cp "$test_classes" ExportEngineTest
 java -cp "$test_classes" GovernorAndSimilarityTest
+java -cp "$test_classes" UsbAndSpoofTest

@@ -840,8 +840,10 @@ public final class SessionLogManager {
                 text.setText(preview);
                 android.widget.ScrollView scroll = new android.widget.ScrollView(activity);
                 scroll.addView(text);
-                new android.app.AlertDialog.Builder(activity).setTitle("Review diagnostics: technical device information remains")
-                    .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> action.accept(preview)).show();
+                app.morphe.extension.shared.settings.MorpheUiPrimitives.showStyledAlertDialog(
+                    activity,
+                    new android.app.AlertDialog.Builder(activity).setTitle("Review diagnostics: technical device information remains")
+                        .setView(scroll).setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, w) -> action.accept(preview)));
             });
         });
     }

@@ -16,6 +16,7 @@ public class Context {
     public static final String CONNECTIVITY_SERVICE = "connectivity";
     public static final String POWER_SERVICE = "power";
     public static final String JOB_SCHEDULER_SERVICE = "jobscheduler";
+    public static final String STORAGE_SERVICE = "storage";
 
     private final File rootDir;
     private final File filesDir;
@@ -74,5 +75,9 @@ public class Context {
             return mockStickyBatteryIntent;
         }
         return null;
+    }
+
+    public int checkPermission(String permission, int pid, int uid) {
+        return android.content.pm.PackageManager.PERMISSION_DENIED;
     }
 }

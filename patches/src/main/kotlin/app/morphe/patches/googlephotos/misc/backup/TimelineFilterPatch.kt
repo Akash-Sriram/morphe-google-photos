@@ -4,7 +4,6 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patches.googlephotos.misc.flags.settingsPatch
 import app.morphe.patches.shared.compat.AppCompatibilities
-import app.morphe.util.findMutableMethodOf
 import app.morphe.util.setExtensionIsPatchIncluded
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
@@ -21,23 +20,18 @@ val timelineFilterPatch = bytecodePatch(
 
     execute {
         // Intercept compiled timeline SQL queries (tiles, date headers, counts) right before return.
-        val timelineQueryMethod = TimelineQueryBuilderFingerprint.methodOrNull
-        if (timelineQueryMethod != null) {
-            val queryClassDef = mutableClassDefBy(timelineQueryMethod.definingClass)
-            val mutableQueryMethod = queryClassDef.findMutableMethodOf(timelineQueryMethod)
-            val liveInstructions = mutableQueryMethod.implementation?.instructions?.toList() ?: emptyList()
-            val returnIdx = liveInstructions.indexOfLast { it.opcode == Opcode.RETURN_OBJECT }
-            if (returnIdx != -1) {
-                val returnReg = (liveInstructions[returnIdx] as OneRegisterInstruction).registerA
-                mutableQueryMethod.addInstructions(
-                    returnIdx,
-                    """
-                    invoke-static { v$returnReg }, Lapp/morphe/extension/shared/patches/PhotosTimelineFilter;->filterTimelineSqlQuery(Ljava/lang/String;)Ljava/lang/String;
-                    move-result-object v$returnReg
-                    """.trimIndent(),
-                )
-            }
-        }
+        val mutableQueryMethod = TimelineQueryBuilderFingerprint.method
+        val liveInstructions = mutableQueryMethod.implementation?.instructions?.toList().orEmpty()
+        val returnIdx = liveInstructions.indexOfLast { it.opcode == Opcode.RETURN_OBJECT }
+        check(returnIdx != -1) { "TimelineQueryBuilderFingerprint matched method without return-object" }
+        val returnReg = (liveInstructions[returnIdx] as OneRegisterInstruction).registerA
+        mutableQueryMethod.addInstructions(
+            returnIdx,
+            """
+            invoke-static { v$returnReg }, Lapp/morphe/extension/shared/patches/PhotosTimelineFilter;->filterTimelineSqlQuery(Ljava/lang/String;)Ljava/lang/String;
+            move-result-object v$returnReg
+            """.trimIndent(),
+        )
 
         setExtensionIsPatchIncluded("Lapp/morphe/extension/shared/patches/PhotosTimelineFilter;")
     }

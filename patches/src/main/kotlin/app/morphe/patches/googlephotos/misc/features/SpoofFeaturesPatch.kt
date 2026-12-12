@@ -66,6 +66,7 @@ val spoofFeaturesPatch = bytecodePatch(
         default = "auto",
         values = mapOf(
             "Auto (Follows backup quality)" to "auto",
+            "Hybrid (Pixel XL 4K + Pixel 10 AI)" to "hybrid-4k-ai",
             "Pixel XL (Original quality)" to "pixel-xl",
             "Pixel 5 (Storage saver)" to "pixel-5",
             "Original device (Disabled)" to "original",
@@ -117,18 +118,13 @@ val spoofFeaturesPatch = bytecodePatch(
     execute {
         val selectedDefaultProfile = defaultProfileOption.value
             ?.trim()
-            ?.takeIf { it in setOf("auto", "pixel-xl", "pixel-5", "original") }
+            ?.takeIf { it in setOf("auto", "hybrid-4k-ai", "pixel-xl", "pixel-5", "original") }
             ?: "auto"
 
         mutableClassDefBy("Lapp/morphe/extension/shared/patches/DeviceSpoofHelper;").apply {
             methods.firstOrNull { it.name == "getDefaultProfile" }?.returnEarly(selectedDefaultProfile)
         }
         setExtensionIsPatchIncluded("Lapp/morphe/extension/shared/patches/DeviceSpoofHelper;")
-
-        val helperClassDef = classDefBy("Lapp/morphe/extension/shared/patches/DeviceSpoofHelper;")
-        val mutableHelperClass = mutableClassDefBy(helperClassDef)
-        val getDefaultProfileMethod = mutableHelperClass.methods.first { it.name == "getDefaultProfile" }
-        getDefaultProfileMethod.returnEarly("auto")
 
         val idOq = getResourceId(ResourceType.STRING, "photos_backup_settings_quality_oq_desc")
         val idSaver = getResourceId(ResourceType.STRING, "photos_devicesetup_basicstoragepolicy_impl_high_quality_photo_resolution")
@@ -258,7 +254,16 @@ val spoofFeaturesPatch = bytecodePatch(
 
                     if (isPixelFeatureString(string)) {
                         val reg = (instruction as OneRegisterInstruction).registerA
-                        val invoke = invokeStaticSingle(reg, "Lapp/morphe/extension/shared/patches/DeviceSpoofHelper;->resolveSystemFeature(Ljava/lang/String;)Ljava/lang/String;")
+                        val isAiCaller = !classDef.type.contains("/backup/") &&
+                            !classDef.type.contains("/upload/") &&
+                            !classDef.type.contains("/quota/") &&
+                            listOf("/photoeditor", "/editing/", "/eraser/", "/sky/", "/fondue/", "/udon/", "/nixie/")
+                                .any { classDef.type.contains(it) }
+                        val targetHelper = if (isAiCaller) "resolveAiSystemFeature" else "resolveSystemFeature"
+                        val invoke = invokeStaticSingle(
+                            reg,
+                            "Lapp/morphe/extension/shared/patches/DeviceSpoofHelper;->$targetHelper(Ljava/lang/String;)Ljava/lang/String;",
+                        )
                         mutableMethod.addInstructions(
                             index + 1,
                             "$invoke\n" +

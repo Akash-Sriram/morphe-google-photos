@@ -35,6 +35,8 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import app.morphe.extension.gphotos.usbscanner.UsbScannerActivity;
+import app.morphe.extension.gphotos.usbscanner.UsbScannerConfig;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.diagnostics.DiagnosticsDialog;
@@ -47,6 +49,7 @@ import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 import app.morphe.extension.shared.patches.PhotosModelSeeder;
 import app.morphe.extension.shared.patches.PhotosOnlyBackupFilter;
 import app.morphe.extension.shared.patches.PhotosTimelineFilter;
+import app.morphe.extension.shared.patches.privacy.PrivacyShieldHelper;
 import app.morphe.extension.shared.patches.privacy.SharePrivacyHook;
 import app.morphe.extension.shared.patches.toolkit.ExportForegroundService;
 import app.morphe.extension.shared.patches.toolkit.ExportQueueDialog;
@@ -349,7 +352,8 @@ public final class MorpheSettingsScreen {
         boolean hasBackupSpoof = DeviceSpoofHelper.isPatchIncluded();
         boolean hasPhotosOnly = PhotosOnlyBackupFilter.isPatchIncluded();
         boolean hasTimelineFilter = PhotosTimelineFilter.isPatchIncluded();
-        if (hasBackupSpoof || hasPhotosOnly || hasTimelineFilter) {
+        boolean hasUsbScanner = UsbScannerConfig.isPatchIncluded();
+        if (hasBackupSpoof || hasPhotosOnly || hasTimelineFilter || hasUsbScanner) {
             SectionHolder secMedia = addSection(content, activity, density, theme, "Media & Backup");
 
             if (hasBackupSpoof) {
@@ -392,6 +396,15 @@ public final class MorpheSettingsScreen {
                         () -> PhotosTimelineFilter.showFolderPickerDialog(activity, theme));
                 tvTimelineSubRef[0] = rowTimeline.subtitle;
                 addRowToSection(secMedia, rowTimeline, "timeline folders camera screenshots hide show exclude allowlist blocklist");
+            }
+            if (hasUsbScanner) {
+                addRowToSection(secMedia, createPreferenceRow(activity, density, theme,
+                                "quantum_gm_ic_folder_vd_theme_24", MaterialVectorDrawable.TYPE_FOLDER,
+                                "USB & External Storage Scanner",
+                                "Index USB OTG drives, SD cards & SAF folders (also lifts >200MB backup cap)",
+                                theme.primary,
+                                () -> activity.startActivity(new Intent(activity, UsbScannerActivity.class))),
+                        "usb otg external storage saf scanner 200mb limit pendrive sdcard");
             }
             sections.add(secMedia);
         }
@@ -499,6 +512,47 @@ public final class MorpheSettingsScreen {
                     });
             tvExifSubRef[0] = rowCleanExif.subtitle;
             addRowToSection(secPrivacy, rowCleanExif, "clean share exif gps xmp iptc motion photo metadata scrub privacy");
+
+            boolean shieldOn = PrivacyShieldHelper.isRecentsShieldEnabled(activity);
+            final TextView[] tvShieldSubRef = new TextView[1];
+            SettingRowView rowShield = createSwitchRow(activity, density, theme,
+                    "quantum_gm_ic_lock_vd_theme_24", MaterialVectorDrawable.TYPE_SHIELD,
+                    "Recents privacy shield (FLAG_SECURE)",
+                    shieldOn
+                            ? "ON — Blurs/hides Photos preview in Recents & screenshots"
+                            : "OFF — System Recents thumbnail is visible",
+                    shieldOn,
+                    (buttonView, isChecked) -> {
+                        PrivacyShieldHelper.setRecentsShieldEnabled(activity, isChecked);
+                        PrivacyShieldHelper.syncWindowShield(activity);
+                        if (tvShieldSubRef[0] != null) {
+                            tvShieldSubRef[0].setText(isChecked
+                                    ? "ON — Blurs/hides Photos preview in Recents & screenshots"
+                                    : "OFF — System Recents thumbnail is visible");
+                        }
+                    });
+            tvShieldSubRef[0] = rowShield.subtitle;
+            addRowToSection(secPrivacy, rowShield, "recents shield flag_secure screenshot privacy blur");
+
+            boolean appLockOn = PrivacyShieldHelper.isAppLockEnabled(activity);
+            final TextView[] tvAppLockSubRef = new TextView[1];
+            SettingRowView rowAppLock = createSwitchRow(activity, density, theme,
+                    "quantum_gm_ic_fingerprint_vd_theme_24", MaterialVectorDrawable.TYPE_SHIELD,
+                    "Biometric app lock",
+                    appLockOn
+                            ? "ON — Requires strong biometrics/PIN when opening Photos"
+                            : "OFF — Photos opens directly without extra lock",
+                    appLockOn,
+                    (buttonView, isChecked) -> {
+                        PrivacyShieldHelper.setAppLockEnabled(activity, isChecked);
+                        if (tvAppLockSubRef[0] != null) {
+                            tvAppLockSubRef[0].setText(isChecked
+                                    ? "ON — Requires strong biometrics/PIN when opening Photos"
+                                    : "OFF — Photos opens directly without extra lock");
+                        }
+                    });
+            tvAppLockSubRef[0] = rowAppLock.subtitle;
+            addRowToSection(secPrivacy, rowAppLock, "app lock biometric fingerprint pin security");
 
             sections.add(secPrivacy);
         }
@@ -1017,6 +1071,12 @@ public final class MorpheSettingsScreen {
                 "Dynamic: Original Quality -> Pixel XL, Storage Saver -> Pixel 5",
                 DeviceSpoofHelper.PROFILE_AUTO.equals(selected[0]));
 
+        View cardHybrid = createProfileOptionCard(
+                activity, density, theme,
+                "Hybrid — Pixel XL 4K + Pixel 10 AI",
+                "Unlimited 4K Original backup (Pixel XL) + Pixel 10 Pro XL AI editor identity",
+                DeviceSpoofHelper.PROFILE_HYBRID_4K_AI.equals(selected[0]));
+
         View cardXl = createProfileOptionCard(
                 activity, density, theme,
                 "Google Pixel XL",
@@ -1037,17 +1097,20 @@ public final class MorpheSettingsScreen {
 
         Runnable refreshSelection = () -> {
             updateOptionCardSelection(cardAuto, DeviceSpoofHelper.PROFILE_AUTO.equals(selected[0]), theme);
+            updateOptionCardSelection(cardHybrid, DeviceSpoofHelper.PROFILE_HYBRID_4K_AI.equals(selected[0]), theme);
             updateOptionCardSelection(cardXl, DeviceSpoofHelper.PROFILE_PIXEL_XL.equals(selected[0]), theme);
             updateOptionCardSelection(cardP5, DeviceSpoofHelper.PROFILE_PIXEL_5.equals(selected[0]), theme);
             updateOptionCardSelection(cardOriginal, DeviceSpoofHelper.PROFILE_ORIGINAL.equals(selected[0]), theme);
         };
 
         cardAuto.setOnClickListener(v -> { selected[0] = DeviceSpoofHelper.PROFILE_AUTO; refreshSelection.run(); });
+        cardHybrid.setOnClickListener(v -> { selected[0] = DeviceSpoofHelper.PROFILE_HYBRID_4K_AI; refreshSelection.run(); });
         cardXl.setOnClickListener(v -> { selected[0] = DeviceSpoofHelper.PROFILE_PIXEL_XL; refreshSelection.run(); });
         cardP5.setOnClickListener(v -> { selected[0] = DeviceSpoofHelper.PROFILE_PIXEL_5; refreshSelection.run(); });
         cardOriginal.setOnClickListener(v -> { selected[0] = DeviceSpoofHelper.PROFILE_ORIGINAL; refreshSelection.run(); });
 
         optionsContainer.addView(cardAuto);
+        optionsContainer.addView(cardHybrid);
         optionsContainer.addView(cardXl);
         optionsContainer.addView(cardP5);
         optionsContainer.addView(cardOriginal);
