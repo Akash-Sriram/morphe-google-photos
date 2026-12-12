@@ -58,7 +58,7 @@ private val EXCLUDED_TYPE_PREFIXES = listOf(
 private val EXCLUDED_TYPE_SEGMENTS = listOf("/media/", "/video/", "/videoplayer/", "/codec/")
 
 private val AI_EDITOR_TYPE_SEGMENTS = listOf(
-    "/photoeditor", "/editing/", "/eraser/", "/sky/", "/fondue/", "/udon/", "/nixie/",
+    "/photoeditor", "/editing/", "/eraser/", "/sky/", "/fondue/", "/udon/", "/nixie/", "/collageeditor/", "/collage/",
 )
 
 private fun String.isAiEditorClass() =

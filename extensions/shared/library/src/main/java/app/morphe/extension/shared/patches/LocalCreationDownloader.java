@@ -79,6 +79,8 @@ public class LocalCreationDownloader {
     public static final String ACTION_CLEAR_SAVED_MEMORIES = "app.morphe.action.CLEAR_SAVED_MEMORIES";
     private static final String TAG = "LocalCreationDownloader";
     private static final String PREFS_NAME = "morphe_saved_creations";
+    private static final String PREF_KEY_DCIM_DECOUPLING = "morphe_dcim_decoupling_enabled";
+    private static volatile Boolean sDcimDecouplingEnabled = null;
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final Set<String> sSavedKeys = Collections.synchronizedSet(new HashSet<>());
@@ -2759,6 +2761,49 @@ public class LocalCreationDownloader {
             }
         }
         return null;
+    }
+
+    public static boolean getDefaultDcimDecoupling() {
+        return true;
+    }
+
+    public static boolean isDcimDecouplingEnabled() {
+        if (!isDcimControlIncluded()) {
+            return false;
+        }
+        Boolean cached = sDcimDecouplingEnabled;
+        if (cached != null) {
+            return cached;
+        }
+        boolean enabled = getDefaultDcimDecoupling();
+        try {
+            Context ctx = getApplicationContext();
+            if (ctx != null) {
+                SharedPreferences prefs = ctx.getSharedPreferences("morphe_settings", Context.MODE_PRIVATE);
+                enabled = prefs.getBoolean(PREF_KEY_DCIM_DECOUPLING, getDefaultDcimDecoupling());
+            }
+        } catch (Throwable ignored) {
+        }
+        sDcimDecouplingEnabled = enabled;
+        return enabled;
+    }
+
+    public static void setDcimDecouplingEnabled(Context context, boolean enabled) {
+        sDcimDecouplingEnabled = enabled;
+        try {
+            Context ctx = context != null ? context.getApplicationContext() : getApplicationContext();
+            if (ctx != null) {
+                ctx.getSharedPreferences("morphe_settings", Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(PREF_KEY_DCIM_DECOUPLING, enabled)
+                        .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean resolveDecoupledCameraFlag(boolean originalFlag) {
+        return !isDcimDecouplingEnabled() && originalFlag;
     }
 
     public static Integer resolveBucketId(Integer bucketId) {

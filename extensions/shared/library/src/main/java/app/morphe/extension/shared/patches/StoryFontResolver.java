@@ -167,6 +167,39 @@ public final class StoryFontResolver {
         }
     }
 
+    private static final ThreadLocal<Object> sPendingRenderTarget = new ThreadLocal<>();
+    private static final ThreadLocal<Object> sPendingFontDescriptor = new ThreadLocal<>();
+
+    /**
+     * Since 8.4 the font loader is inlined into its callers. Each call site stages the render target
+     * and the font descriptor, then passes the cached font bytes through {@link #overridePendingFontBytes}.
+     */
+    public static void setPendingRenderTarget(Object target) {
+        sPendingRenderTarget.set(target);
+    }
+
+    public static void setPendingFontDescriptor(Object descriptor) {
+        sPendingFontDescriptor.set(descriptor);
+    }
+
+    /**
+     * Returns the resolved story font for the staged descriptor and render target, or the
+     * original cached bytes (possibly null) if unhandled.
+     */
+    public static byte[] overridePendingFontBytes(byte[] cached) {
+        Object target = sPendingRenderTarget.get();
+        Object descriptor = sPendingFontDescriptor.get();
+        sPendingRenderTarget.remove();
+        sPendingFontDescriptor.remove();
+        try {
+            byte[] bytes = resolveFontBytesForTarget(null, descriptor, target);
+            return bytes != null ? bytes : cached;
+        } catch (Throwable t) {
+            Logger.printException(() -> TAG + ": overridePendingFontBytes failure", t);
+            return cached;
+        }
+    }
+
     /**
      * Deterministically resolves font bytes for Skottie rendering based on the exact render model.
      * Intercepts Lbgsx;->q(Context, akyh, bgwe, jzi, bgwh, ConcurrentHashMap, bgqv, bgsz) -> Lccej;

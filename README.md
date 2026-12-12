@@ -5,7 +5,7 @@
 
 **Morphe Google Photos (MGP)** is a modular patch suite for **Google Photos** (`com.google.android.apps.photos`), derived from [RookieEnough/De-Vanced](https://github.com/RookieEnough/De-Vanced). It brings Pixel backup spoofing, non-root GmsCore/MicroG support, DCIM backup & timeline folder controls, a resumable batch media toolkit, Phenotype flag management, OLED dark theme, optional AI model seeding, and a Material 3 **Morphe Control Hub**.
 
-[📦 Ready-to-Install APKs](https://github.com/Akash-Sriram/GooglePhotos-Patched/releases) &nbsp;&bull;&nbsp; [🩹 Latest Patch Bundle (.mpp)](https://github.com/Akash-Sriram/morphe-google-photos/releases) &nbsp;&bull;&nbsp; [🧩 Full Patch Reference](PATCHES.md) &nbsp;&bull;&nbsp; [📖 Architecture Knowledge](docs/GOOGLE_PHOTOS_KNOWLEDGE.md) &nbsp;&bull;&nbsp; [⚙️ Commands Runbook](COMMANDS.md)
+[🩹 Latest Patch Bundle (.mpp)](https://github.com/Akash-Sriram/morphe-google-photos/releases) &nbsp;&bull;&nbsp; [🧩 Full Patch Reference](PATCHES.md) &nbsp;&bull;&nbsp; [📖 Architecture Knowledge](docs/GOOGLE_PHOTOS_KNOWLEDGE.md) &nbsp;&bull;&nbsp; [⚙️ Commands Runbook](COMMANDS.md)
 
 ---
 
@@ -16,7 +16,7 @@
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
-| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 16 | `8.3.0.1032258758` (stable)<br><sub>+ 2 experimental (`8.3`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
+| 1 | [**Google Photos**](PATCHES.md#google-photos-comgoogleandroidappsphotos) | 16 | `8.3.0.1032258758` (stable)<br><sub>+ 3 experimental (`8.3`–`8.4`)</sub> | [`com.google.android.apps.photos`](https://play.google.com/store/apps/details?id=com.google.android.apps.photos) |
 <!-- PATCHES_END -->
 
 <details>
@@ -24,7 +24,8 @@
 
 * `8.3.0.1032258758` *(Recommended Stable)*
 * `8.3.0.1034681970` *(Experimental)*
-* `8.3.0.1035852144` *(Experimental Latest)*
+* `8.3.0.1035852144` *(Experimental)*
+* `8.4.0.1038368332` *(Experimental Latest)*
 
 </details>
 
@@ -42,7 +43,7 @@ Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been 
 | **Spoof features** | `ON` | `default-profile` (`auto`) | Spoofs Pixel XL / Pixel 5 / **Hybrid 4K + Pixel 10 AI** device identity for unlimited backup & AI editing, includes Exynos video encoder fixes, and works standalone. |
 | **GmsCore support** | `ON` | `package-name` (`app.morphe.android.apps.photos`) | Non-root MicroG / GmsCore operation, push notification channel & GNP routing, dynamic links fallback, and account avatar sync. |
 | **Morphe settings** | `ON` | — | Adds the Material 3 **Morphe Control Hub** inside Google Photos Settings with live search, hub switcher, and crash diagnostics. |
-| **DCIM & backup folder control** | `ON` | `photos-only-backup` (`toggle-off`) | Decouples `DCIM/Camera` auto-backup, restores per-folder backup toggles & badges, and optionally adds *Upload photos only*. |
+| **DCIM & backup folder control** | `ON` | `decouple-dcim` (`true`), `photos-only-backup` (`toggle-off`) | Decouples `DCIM/Camera` auto-backup (can be toggled off for burst subfolders), restores per-folder backup toggles & badges, and optionally adds *Upload photos only*. |
 | **External storage & USB media scanner** | `ON` | `bypass-200mb-limit` (`true`), `custom-scan-roots`, `always-mirror-default` (`false`) | Discovers & mirrors USB OTG / SD card / `Android/media` folders via passthrough MediaStore & SAF, accelerates device-folder SQLite queries, and raises the 200 MiB backup ceiling to 10 GiB. |
 | **Timeline folder filter** | `ON` | — | Per-folder allowlist / hide-selected-folders filter for the main Photos timeline with instant grid cache invalidation. |
 | **Restore Made for You & creation downloads** | `ON` | — | Restores the Made for You carousel in the Create tab and exports Creations & Stories locally to `Pictures/Google Photos`. |
@@ -64,6 +65,7 @@ Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been 
 | **Spoof features** | `default-profile` | `auto` | `auto` (Follows backup quality), `hybrid-4k-ai` (Pixel XL backup + Pixel 10 Pro XL AI), `pixel-xl` (Original quality), `pixel-5` (Storage saver), `original` (Disabled) |
 | **External storage & USB media scanner** | `bypass-200mb-limit`, `custom-scan-roots`, `always-mirror-default` | `true`, `""`, `false` | Controls >200 MiB (up to 10 GiB) backup limit lift, custom volume scan roots, and passthrough vs persistent MediaStore mirroring |
 | **GmsCore support** | `package-name` | `app.morphe.android.apps.photos` | Presets: `app.morphe.android.apps.photos`, `com.google.android.apps.photos`, `app.morphe.android.apps.photos.clone` (or custom) |
+| **DCIM & backup folder control** | `decouple-dcim` | `true` | Enables DCIM subfolder decoupling by default (can be toggled off at patch time or in Morphe Settings for burst-folder cameras) |
 | **DCIM & backup folder control** | `photos-only-backup` | `toggle-off` | `toggle-off` (In Morphe Settings, OFF by default), `toggle-on` (In Morphe Settings, ON by default), `disabled` (Stock) |
 | **Floating tab bar** | `default-mode` | `stock` | `stock` (Classic text labels), `compact` (Unselected tabs as icons), `icon_only` (Icon only) |
 | **Phenotype flag manager** | `apply-curated-presets` | `true` | Automatically applies curated UI, AI Search, and Editor flag bundles on startup (`Boolean`) |
@@ -156,9 +158,3 @@ See [COMMANDS.md](COMMANDS.md) for release, ADB deployment, and binding verifica
 ## License
 
 This project is licensed under the GNU General Public License v3.0 (GPL-3.0) with Section 7 terms — see [NOTICE](NOTICE) and [LICENSE](LICENSE) in this repository.
-
----
-
-## 📦 Ready-to-Install Builds
-
-Pre-built and signed APKs are compiled automatically and available at **[Akash-Sriram/GooglePhotos-Patched](https://github.com/Akash-Sriram/GooglePhotos-Patched/releases)**.

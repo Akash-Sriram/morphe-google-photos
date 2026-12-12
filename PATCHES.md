@@ -6,14 +6,14 @@
 
 ## Google Photos (com.google.android.apps.photos)
 
-**Supported versions:** `experimental 8.3.0.1035852144` `experimental 8.3.0.1034681970` `8.3.0.1032258758`
+**Supported versions:** `experimental 8.4.0.1038368332` `experimental 8.3.0.1035852144` `experimental 8.3.0.1034681970` `8.3.0.1032258758`
 
 | Patch | Details |
 |---|---|
 | **AMOLED dark theme** | Makes Google Photos dark surfaces true black while keeping light mode untouched. |
 | **Auto-download AI models** | Auto-seeds Gemini Nano, Magic Eraser, and MDD editing models so on-device AI tools work without Play Store MDD waits. Leave off for stock on-demand downloads, or enable with bypass mode for manual control in Morphe Settings.<br><sub>Options: Bypass auto-download (manual only)</sub> |
 | **Custom branding** | Customizes the Google Photos app name, and optionally replaces launcher icon and in-app logos with custom branding (violet / teal / indigo / slate pinwheel, hand-drawn style).<br><sub>Options: Application name, Change launcher icon &amp; branding</sub> |
-| **DCIM &amp; backup folder control** | Prevents Camera/DCIM folders from auto-backing up unless enabled, restores independent Camera folder backup controls &amp; upload status badges, and optionally adds the 'Upload photos only' toggle inside Morphe Settings.<br><sub>Options: Upload photos only control</sub> |
+| **DCIM &amp; backup folder control** | Prevents Camera/DCIM folders from auto-backing up unless enabled, restores independent Camera folder backup controls &amp; upload status badges, and optionally adds the 'Upload photos only' toggle inside Morphe Settings.<br><sub>Options: Decouple DCIM folders by default, Upload photos only control</sub> |
 | **External storage &amp; USB media scanner** | High-speed 2-phase USB pendrive &amp; external storage media scanner for Google Photos with built-in SAF folder picker UI in Photos Settings, instant replug restore, passthrough zero-overhead default mode, LRU SAF cache, and &gt;200MB video support.<br><sub>Options: Bypass 200MB backup file size limit, Always mirror native MediaStore, Custom scan folders (optional)</sub> |
 | **Floating tab bar** | Enables Floating Menu Bar style switching (Stock / Compact / Minimal), adjustable both at patch time and inside Morphe Settings.<br><sub>Options: Default floating bar style</sub> |
 | **GmsCore support** | Enables GmsCore / MicroG support and renames package for non-root installs. Leave enabled for standard non-root installs; disable only for rooted system installs using genuine Google Play Services.<br><sub>Options: Package name</sub> |

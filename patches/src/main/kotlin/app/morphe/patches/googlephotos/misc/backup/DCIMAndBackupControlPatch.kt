@@ -6,6 +6,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.removeInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.PatchException
+import app.morphe.patcher.patch.booleanOption
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patcher.patch.stringOption
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
@@ -51,6 +52,15 @@ val dcimAndBackupControlPatch = bytecodePatch(
     compatibleWith(AppCompatibilities.GOOGLE_PHOTOS)
     dependsOn(sharedExtensionPatch)
 
+    val decoupleDcimOption = booleanOption(
+        key = "decouple-dcim",
+        default = true,
+        title = "Decouple DCIM folders by default",
+        description = "Treats DCIM subdirectories separately from Camera backup by default. " +
+            "Disable for stock Camera inheritance (e.g. burst camera subfolders); can also be toggled in Morphe Settings.",
+        required = false,
+    )
+
     val photosOnlyBackupOption = stringOption(
         key = "photos-only-backup",
         default = "toggle-off",
@@ -66,6 +76,7 @@ val dcimAndBackupControlPatch = bytecodePatch(
     )
 
     execute {
+        val decoupleDcimDefault = decoupleDcimOption.value ?: true
         val photosOnlyMode = photosOnlyBackupOption.value
             ?.trim()
             ?.takeIf { it in setOf("toggle-off", "toggle-on", "disabled") }
@@ -100,6 +111,9 @@ val dcimAndBackupControlPatch = bytecodePatch(
                 val isOptional = filepathFieldType.contains("Optional")
 
                 val patchInstructions = buildList {
+                    add("invoke-static {}, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->isDcimDecouplingEnabled()Z")
+                    add("move-result v$N")
+                    add("if-eqz v$N, :cond_skip")
                     add("iget-object v$N, p0, ${classDef.type}->$filepathFieldName:$filepathFieldType")
                     add("if-eqz v$N, :cond_skip")
                     if (isOptional) {
@@ -159,6 +173,9 @@ val dcimAndBackupControlPatch = bytecodePatch(
 
             val legacyN = legacyMethod.implementation!!.registerCount
             val legacyPatchInstructions = buildList {
+                add("invoke-static {}, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->isDcimDecouplingEnabled()Z")
+                add("move-result v$legacyN")
+                add("if-eqz v$legacyN, :cond_skip")
                 add("if-eqz $pathRegister, :cond_skip")
                 add("move-object v$legacyN, $pathRegister")
                 add("sget-object v${legacyN+1}, Ljava/util/Locale;->US:Ljava/util/Locale;")
@@ -461,7 +478,8 @@ val dcimAndBackupControlPatch = bytecodePatch(
                     """
                     invoke-static { p1 }, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->resolveBucketId(Ljava/lang/Integer;)Ljava/lang/Integer;
                     move-result-object p1
-                    const/4 p2, 0
+                    invoke-static { p2 }, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->resolveDecoupledCameraFlag(Z)Z
+                    move-result p2
                     """.trimIndent()
                 )
             }
@@ -487,7 +505,13 @@ val dcimAndBackupControlPatch = bytecodePatch(
                         val ref = (ins as? ReferenceInstruction)?.reference as? FieldReference
                         if (ref != null && ref.name == boolFieldName) {
                             val reg = (ins as OneRegisterInstruction).registerA
-                            mutableParcelCtor.addInstruction(idx, "const/4 v$reg, 0")
+                            mutableParcelCtor.addInstructions(
+                                idx,
+                                """
+                                invoke-static/range { v$reg .. v$reg }, Lapp/morphe/extension/shared/patches/LocalCreationDownloader;->resolveDecoupledCameraFlag(Z)Z
+                                move-result v$reg
+                                """.trimIndent(),
+                            )
                             break
                         }
                     }
@@ -520,5 +544,10 @@ val dcimAndBackupControlPatch = bytecodePatch(
             "Lapp/morphe/extension/shared/patches/LocalCreationDownloader;",
             "isDcimControlIncluded",
         )
+        if (!decoupleDcimDefault) {
+            mutableClassDefBy("Lapp/morphe/extension/shared/patches/LocalCreationDownloader;")
+                .methods.firstOrNull { it.name == "getDefaultDcimDecoupling" }
+                ?.returnEarly(false)
+        }
     }
 }

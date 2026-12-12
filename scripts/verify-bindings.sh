@@ -46,14 +46,14 @@ declare -a APKS=()
 if [[ $# -ge 1 ]]; then
     APKS=("$@")
 elif [[ $LATEST_ONLY -eq 1 ]]; then
-    latest_apk="$(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.3.0.*.apk 2>/dev/null | sort -V | tail -n 1 || true)"
+    latest_apk="$(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.[34].0.*.apk 2>/dev/null | sort -V | tail -n 1 || true)"
     if [[ -n "$latest_apk" ]]; then
         APKS=("$latest_apk")
     fi
 else
     while IFS= read -r f; do
         APKS+=("$f")
-    done < <(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.3.0.*.apk 2>/dev/null | sort)
+    done < <(ls -1 /home/akashsriram/Projects/Morphe/stock_apks/com.google.android.apps.photos_8.[34].0.*.apk 2>/dev/null | sort)
 fi
 
 if [[ ${#APKS[@]} -eq 0 ]]; then

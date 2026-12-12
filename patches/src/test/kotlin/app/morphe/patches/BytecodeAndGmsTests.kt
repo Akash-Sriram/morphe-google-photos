@@ -455,7 +455,11 @@ class BytecodeAndGmsTests {
         assertNotNull(curatedOpt)
         assertEquals(true, curatedOpt.default)
 
-        // DCIM & backup folder control includes Upload photos only option defaulting to toggle-off
+        // DCIM & backup folder control includes Upload photos only (toggle-off) and Decouple DCIM folders (true)
+        val decoupleDcimOpt = dcimAndBackupControlPatch.options["decouple-dcim"]
+        assertNotNull(decoupleDcimOpt)
+        assertEquals(true, decoupleDcimOpt.default)
+
         val photosOnlyOpt = dcimAndBackupControlPatch.options["photos-only-backup"]
         assertNotNull(photosOnlyOpt)
         assertEquals("toggle-off", photosOnlyOpt.default)

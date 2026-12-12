@@ -18,6 +18,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -58,6 +65,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -109,6 +123,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -170,6 +191,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -194,6 +222,15 @@
         }
       ],
       "options": [
+        {
+          "key": "decouple-dcim",
+          "title": "Decouple DCIM folders by default",
+          "description": "Treats DCIM subdirectories separately from Camera backup by default. Disable for stock Camera inheritance (e.g. burst camera subfolders); can also be toggled in Morphe Settings.",
+          "required": false,
+          "type": "kotlin.Boolean",
+          "default": true,
+          "values": null
+        },
         {
           "key": "photos-only-backup",
           "title": "Upload photos only control",
@@ -224,6 +261,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -294,6 +338,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -348,6 +399,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -404,6 +462,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -445,6 +510,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -485,6 +557,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -537,6 +616,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -577,6 +663,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -619,6 +712,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -659,6 +759,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
@@ -717,6 +824,13 @@
           "formFactor": "MOBILE",
           "targets": [
             {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
               "version": "8.3.0.1035852144",
               "versionCodes": null,
               "isExperimental": true,
@@ -757,6 +871,13 @@
           "signatures": null,
           "formFactor": "MOBILE",
           "targets": [
+            {
+              "version": "8.4.0.1038368332",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
             {
               "version": "8.3.0.1035852144",
               "versionCodes": null,

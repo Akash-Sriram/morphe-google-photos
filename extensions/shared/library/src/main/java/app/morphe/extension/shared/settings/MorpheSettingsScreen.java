@@ -341,6 +341,7 @@ public final class MorpheSettingsScreen {
 
         // Track dynamic row subtitle TextViews
         final TextView[] tvBackupSubRef = new TextView[1];
+        final TextView[] tvDcimDecouplingSubRef = new TextView[1];
         final TextView[] tvPhotosOnlySubRef = new TextView[1];
         final TextView[] tvTimelineSubRef = new TextView[1];
         final TextView[] tvFloatingBarSubRef = new TextView[1];
@@ -350,10 +351,11 @@ public final class MorpheSettingsScreen {
         // Section A: Media, Backup & Timeline
         // ─────────────────────────────────────────────────────────────────────
         boolean hasBackupSpoof = DeviceSpoofHelper.isPatchIncluded();
+        boolean hasDcimControl = LocalCreationDownloader.isDcimControlIncluded();
         boolean hasPhotosOnly = PhotosOnlyBackupFilter.isPatchIncluded();
         boolean hasTimelineFilter = PhotosTimelineFilter.isPatchIncluded();
         boolean hasUsbScanner = UsbScannerConfig.isPatchIncluded();
-        if (hasBackupSpoof || hasPhotosOnly || hasTimelineFilter || hasUsbScanner) {
+        if (hasBackupSpoof || hasDcimControl || hasPhotosOnly || hasTimelineFilter || hasUsbScanner) {
             SectionHolder secMedia = addSection(content, activity, density, theme, "Media & Backup");
 
             if (hasBackupSpoof) {
@@ -365,6 +367,27 @@ public final class MorpheSettingsScreen {
                         () -> showBackupProfileDialog(activity, refreshStateRef[0], theme));
                 tvBackupSubRef[0] = rowBackup.subtitle;
                 addRowToSection(secMedia, rowBackup, "backup spoof pixel unlimited storage profile");
+            }
+
+            if (hasDcimControl) {
+                boolean dcimDecoupled = LocalCreationDownloader.isDcimDecouplingEnabled();
+                SettingRowView rowDcimDecouple = createSwitchRow(activity, density, theme,
+                        "quantum_gm_ic_folder_vd_theme_24", MaterialVectorDrawable.TYPE_FOLDER,
+                        "Decouple DCIM folders",
+                        dcimDecoupled
+                                ? "ON — Subfolders under DCIM (e.g. bursts) back up separately"
+                                : "OFF — Subfolders under DCIM inherit Camera backup",
+                        dcimDecoupled,
+                        (buttonView, isChecked) -> {
+                            LocalCreationDownloader.setDcimDecouplingEnabled(activity, isChecked);
+                            if (refreshStateRef[0] != null) refreshStateRef[0].run();
+                            Toast.makeText(activity, isChecked
+                                            ? "DCIM folder decoupling: ON"
+                                            : "DCIM folder decoupling: OFF",
+                                    Toast.LENGTH_SHORT).show();
+                        });
+                tvDcimDecouplingSubRef[0] = rowDcimDecouple.subtitle;
+                addRowToSection(secMedia, rowDcimDecouple, "dcim camera folder decoupling burst xperia inherit");
             }
 
             if (hasPhotosOnly) {
@@ -757,6 +780,11 @@ public final class MorpheSettingsScreen {
 
             // Row dynamic summaries
             if (tvBackupSubRef[0] != null) tvBackupSubRef[0].setText(DeviceSpoofHelper.getProfileDisplayName());
+            if (tvDcimDecouplingSubRef[0] != null) {
+                tvDcimDecouplingSubRef[0].setText(LocalCreationDownloader.isDcimDecouplingEnabled()
+                        ? "ON — Subfolders under DCIM (e.g. bursts) back up separately"
+                        : "OFF — Subfolders under DCIM inherit Camera backup");
+            }
             if (tvPhotosOnlySubRef[0] != null) {
                 tvPhotosOnlySubRef[0].setText(PhotosOnlyBackupFilter.isEnabled()
                         ? "ON — Automatic backup skips videos"

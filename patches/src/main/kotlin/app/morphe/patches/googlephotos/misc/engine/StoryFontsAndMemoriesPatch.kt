@@ -2,9 +2,11 @@ package app.morphe.patches.googlephotos.misc.engine
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
+import app.morphe.patcher.patch.PatchException
 import app.morphe.patcher.patch.bytecodePatch
 import app.morphe.patches.googlephotos.misc.extension.sharedExtensionPatch
 import app.morphe.patches.googlephotos.misc.flags.MemoryViewBinderClinitFingerprint
+import app.morphe.patches.googlephotos.misc.flags.SkottieFontLoaderDispatcherClassFingerprint
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontLoaderDispatcherFingerprint
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontUriResolverFingerprint
 import app.morphe.patches.shared.compat.AppCompatibilities
@@ -17,6 +19,7 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction35c
+import com.android.tools.smali.dexlib2.iface.instruction.formats.Instruction3rc
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.StringReference
 import java.util.logging.Logger
@@ -65,7 +68,54 @@ val storyFontsAndMemoriesPatch = bytecodePatch(
             }
         }
 
-        val methodLoaderQ = SkottieFontLoaderDispatcherFingerprint.methodOrNull
+        val resolverType = "Lapp/morphe/extension/shared/patches/StoryFontResolver;"
+
+        // No-arg method of the render target returning the enum that holds THUMB.
+        fun findTargetEnumMethod(renderTargetType: String) =
+            classDefByOrNull(renderTargetType)?.methods?.firstOrNull { m ->
+                if (m.parameterTypes.isNotEmpty() || !m.returnType.startsWith("L")) return@firstOrNull false
+                val retClass = classDefByOrNull(m.returnType) ?: return@firstOrNull false
+                retClass.superclass == "Ljava/lang/Enum;" &&
+                    retClass.methods.any { rm ->
+                        rm.name == "<clinit>" && rm.implementation?.instructions?.any { ins ->
+                            ((ins as? ReferenceInstruction)?.reference as? StringReference)?.string == "THUMB"
+                        } == true
+                    }
+            }?.name
+
+        // Dynamically bind StoryFontResolver target enum method and font descriptor fields.
+        fun bindStoryFontResolver(fontDescType: String, renderTargetType: String) {
+            val targetEnumMethod = findTargetEnumMethod(renderTargetType)
+
+            val fontDescClass = classDefByOrNull(fontDescType)
+            val fontNameField = fontDescClass?.fields?.firstOrNull {
+                !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Ljava/lang/String;"
+            }?.name
+            val fontWeightField = fontDescClass?.fields?.firstOrNull {
+                !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "I"
+            }?.name
+            val fontItalicField = fontDescClass?.fields?.firstOrNull {
+                !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Z"
+            }?.name
+
+            val resolverClass = mutableClassDefBy(resolverType)
+            fun bindFont(getter: String, value: String?) {
+                if (!value.isNullOrEmpty()) {
+                    resolverClass.methods.firstOrNull { it.name == getter }?.returnEarly(value)
+                }
+            }
+            bindFont("getBoundRenderTargetEnumMethod", targetEnumMethod)
+            bindFont("getBoundFontNameField", fontNameField)
+            bindFont("getBoundFontWeightField", fontWeightField)
+            bindFont("getBoundFontItalicField", fontItalicField)
+
+            Logger.getLogger("StoryFontsAndMemoriesPatch").info(
+                "Bound StoryFontResolver (target=$renderTargetType->$targetEnumMethod, desc=$fontDescType#$fontNameField,$fontWeightField,$fontItalicField)",
+            )
+        }
+
+        // Up to 8.3 the font loader is a standalone dispatcher method; 8.4 inlined it into its callers.
+        val methodLoaderQ = runCatching { SkottieFontLoaderDispatcherFingerprint.methodOrNull }.getOrNull()
         if (methodLoaderQ != null) {
             val mutableClassQ = mutableClassDefBy(methodLoaderQ.definingClass)
             val mutableMethodQ = mutableClassQ.findMutableMethodOf(methodLoaderQ)
@@ -80,45 +130,10 @@ val storyFontsAndMemoriesPatch = bytecodePatch(
             }?.firstOrNull()
 
             if (immediateFutureCall != null) {
-                // Dynamically bind StoryFontResolver target enum method (p6) and font descriptor fields (p4)
-                val fontDescType = methodLoaderQ.parameterTypes[4].toString()
-                val renderTargetType = methodLoaderQ.parameterTypes[6].toString()
-
-                val targetEnumMethod = classDefByOrNull(renderTargetType)?.methods?.firstOrNull { m ->
-                    if (m.parameterTypes.isNotEmpty() || !m.returnType.startsWith("L")) return@firstOrNull false
-                    val retClass = classDefByOrNull(m.returnType) ?: return@firstOrNull false
-                    retClass.superclass == "Ljava/lang/Enum;" &&
-                        retClass.methods.any { rm ->
-                            rm.name == "<clinit>" && rm.implementation?.instructions?.any { ins ->
-                                ((ins as? ReferenceInstruction)?.reference as? StringReference)?.string == "THUMB"
-                            } == true
-                        }
-                }?.name
-
-                val fontDescClass = classDefByOrNull(fontDescType)
-                val fontNameField = fontDescClass?.fields?.firstOrNull {
-                    !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Ljava/lang/String;"
-                }?.name
-                val fontWeightField = fontDescClass?.fields?.firstOrNull {
-                    !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "I"
-                }?.name
-                val fontItalicField = fontDescClass?.fields?.firstOrNull {
-                    !AccessFlags.STATIC.isSet(it.accessFlags) && it.type == "Z"
-                }?.name
-
-                val resolverClass = mutableClassDefBy("Lapp/morphe/extension/shared/patches/StoryFontResolver;")
-                fun bindFont(getter: String, value: String?) {
-                    if (!value.isNullOrEmpty()) {
-                        resolverClass.methods.firstOrNull { it.name == getter }?.returnEarly(value)
-                    }
-                }
-                bindFont("getBoundRenderTargetEnumMethod", targetEnumMethod)
-                bindFont("getBoundFontNameField", fontNameField)
-                bindFont("getBoundFontWeightField", fontWeightField)
-                bindFont("getBoundFontItalicField", fontItalicField)
-
-                Logger.getLogger("StoryFontsAndMemoriesPatch").info(
-                    "Bound StoryFontResolver (target=$renderTargetType->$targetEnumMethod, desc=$fontDescType#$fontNameField,$fontWeightField,$fontItalicField)",
+                // Font descriptor is p4, render target is p6
+                bindStoryFontResolver(
+                    methodLoaderQ.parameterTypes[4].toString(),
+                    methodLoaderQ.parameterTypes[6].toString(),
                 )
 
                 val implQ = mutableMethodQ.implementation
@@ -157,6 +172,102 @@ val storyFontsAndMemoriesPatch = bytecodePatch(
                     )
                 }
             }
+        } else {
+            // The callers look up cached font bytes through a static ([B) helper taking the font
+            // descriptor as its third argument and the resolved-fonts map last. Override its result
+            // at every call site, where the render target is still available as a parameter.
+            val renderGraphType = SkottieFontLoaderDispatcherClassFingerprint.methodOrNull?.definingClass
+            val renderGraphClass = renderGraphType?.let { mutableClassDefBy(it) }
+            val cacheLookup = renderGraphClass?.methods?.firstOrNull {
+                AccessFlags.STATIC.isSet(it.accessFlags) &&
+                    it.returnType == "[B" &&
+                    it.parameterTypes.size == 5 &&
+                    it.parameterTypes.all { type -> type.startsWith("L") } &&
+                    it.parameterTypes[4].toString().endsWith("/ConcurrentHashMap;")
+            }
+            var hooked = 0
+            if (renderGraphClass != null && cacheLookup != null) {
+                var boundTargetType: String? = null
+                renderGraphClass.methods.toList().forEach { caller ->
+                    val instructions = caller.implementation?.instructions?.toList() ?: return@forEach
+                    val callSites = instructions.indices.filter { i ->
+                        val ref = (instructions[i] as? ReferenceInstruction)?.reference as? MethodReference
+                        instructions[i].opcode.let { it == Opcode.INVOKE_STATIC || it == Opcode.INVOKE_STATIC_RANGE } &&
+                            ref != null && ref.definingClass == renderGraphType && ref.name == cacheLookup.name &&
+                            ref.parameterTypes.map { it.toString() } == cacheLookup.parameterTypes.map { it.toString() } && ref.returnType == "[B" &&
+                            instructions.getOrNull(i + 1)?.opcode == Opcode.MOVE_RESULT_OBJECT
+                    }
+                    if (callSites.isEmpty()) return@forEach
+
+                    val isStatic = AccessFlags.STATIC.isSet(caller.accessFlags)
+                    val targetIndex = caller.parameterTypes.indexOfFirst { findTargetEnumMethod(it.toString()) != null }
+                    if (targetIndex < 0) {
+                        Logger.getLogger("StoryFontsAndMemoriesPatch").warning(
+                            "Skipped StoryFontResolver hook in ${caller.definingClass}->${caller.name}: no render target parameter",
+                        )
+                        return@forEach
+                    }
+                    val targetType = caller.parameterTypes[targetIndex].toString()
+                    val targetReg = (if (isStatic) 0 else 1) +
+                        caller.parameterTypes.take(targetIndex).sumOf { if (it.toString() == "J" || it.toString() == "D") 2 else 1 }
+                    val paramWords = (if (isStatic) 0 else 1) +
+                        caller.parameterTypes.sumOf { if (it.toString() == "J" || it.toString() == "D") 2 else 1 }
+                    val targetAbsReg = caller.implementation!!.registerCount - paramWords + targetReg
+                    // The render target is read from its parameter register, so it must never be reassigned.
+                    val targetReassigned = instructions.any { ins ->
+                        val reg = (ins as? OneRegisterInstruction)?.registerA ?: return@any false
+                        (ins.opcode.setsRegister() && reg == targetAbsReg) ||
+                            (ins.opcode.setsWideRegister() && reg + 1 == targetAbsReg)
+                    }
+                    if (targetReassigned || (boundTargetType != null && boundTargetType != targetType)) {
+                        Logger.getLogger("StoryFontsAndMemoriesPatch").warning(
+                            "Skipped StoryFontResolver hook in ${caller.definingClass}->${caller.name}: unusable render target $targetType",
+                        )
+                        return@forEach
+                    }
+                    if (boundTargetType == null) {
+                        bindStoryFontResolver(cacheLookup.parameterTypes[2].toString(), targetType)
+                        boundTargetType = targetType
+                    }
+
+                    val mutableCaller = renderGraphClass.findMutableMethodOf(caller)
+                    callSites.reversed().forEach { i ->
+                        val descReg = when (val call = instructions[i]) {
+                            is Instruction35c -> call.registerE
+                            is Instruction3rc -> call.startRegister + 2
+                            else -> return@forEach
+                        }
+                        val resultReg = (instructions[i + 1] as OneRegisterInstruction).registerA
+                        // Keep the added calls away from try blocks so they add no exception edges:
+                        // no try range may start or end anywhere from the lookup up to the insertion point.
+                        val callAddress = instructions.take(i).sumOf { it.codeUnits }
+                        val insertAddress = callAddress + instructions[i].codeUnits + instructions[i + 1].codeUnits
+                        val inTryBlock = caller.implementation!!.tryBlocks.any {
+                            it.startCodeAddress <= insertAddress && it.startCodeAddress + it.codeUnitCount >= callAddress
+                        }
+                        if (inTryBlock || resultReg == descReg || resultReg == targetAbsReg) {
+                            Logger.getLogger("StoryFontsAndMemoriesPatch").warning(
+                                "Skipped StoryFontResolver hook in ${caller.definingClass}->${caller.name}: unsafe call site",
+                            )
+                            return@forEach
+                        }
+                        mutableCaller.addInstructions(
+                            i + 2,
+                            """
+                            invoke-static/range { p$targetReg .. p$targetReg }, $resolverType->setPendingRenderTarget(Ljava/lang/Object;)V
+                            invoke-static/range { v$descReg .. v$descReg }, $resolverType->setPendingFontDescriptor(Ljava/lang/Object;)V
+                            invoke-static/range { v$resultReg .. v$resultReg }, $resolverType->overridePendingFontBytes([B)[B
+                            move-result-object v$resultReg
+                            """.trimIndent(),
+                        )
+                        hooked++
+                    }
+                }
+            }
+            if (hooked == 0) {
+                throw PatchException("Could not find the Skottie font loader")
+            }
+            Logger.getLogger("StoryFontsAndMemoriesPatch").info("Hooked $hooked inlined Skottie font loader call sites")
         }
 
         // 2. Memory Carousel Organic Wavy Scrapbook & Google Sans Typography
