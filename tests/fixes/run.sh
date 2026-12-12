@@ -210,6 +210,15 @@ local_conn.close()
 carry_conn.close()
 print("Passed 5 local_media + LibraryCarry SQLite assertions.")
 
+# Verify Trash query bypass (#117) returns trashed items through real Java -> SQLite pipeline
+t_allow = queries["SQL_TRASH_ALLOW"]
+t_excl = queries["SQL_TRASH_EXCL"]
+assert "trash_timestamp = 0" not in t_allow, f"Trash SQL rewritten in allowlist: {t_allow}"
+assert "trash_timestamp = 0" not in t_excl, f"Trash SQL rewritten in exclude: {t_excl}"
+assert keys(t_allow) == ["trashed_cloud"], f"Expected trashed_cloud in allowlist trash, got {keys(t_allow)}"
+assert keys(t_excl) == ["trashed_cloud"], f"Expected trashed_cloud in exclude trash, got {keys(t_excl)}"
+print("Passed 4 Trash SQLite exemption assertions (#117).")
+
 print("Passed 25 SQLite end-to-end timeline assertions.")
 '
 else

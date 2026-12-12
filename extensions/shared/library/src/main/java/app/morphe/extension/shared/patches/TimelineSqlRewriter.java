@@ -20,6 +20,10 @@ public final class TimelineSqlRewriter {
             "(?:(?:media|local_media)\\.)?owner_package_name\\s+IN\\s*\\("
     );
 
+    private static final Pattern TRASH_QUERY_PATTERN = Pattern.compile(
+            "(?i)(?:trash_timestamp\\s*(?:>|!=|<>|IS\\s+NOT\\s+NULL)|is_trashed\\s*=\\s*1|\\b(?:state|desired_state)\\s*=\\s*2\\b)"
+    );
+
     private static final String ACTIVE_CLOUD_CONDITION = "(((media.canonical_media_key IS NOT NULL " +
             "AND media.dedup_key IN (SELECT dedup_key FROM remote_media WHERE state = 0)) " +
             "OR (media.has_local = 0 " +
@@ -178,6 +182,10 @@ public final class TimelineSqlRewriter {
             sql.contains("WHERE local_media.state") ||
             sql.contains("FROM edits WHERE status =") ||
             sql.contains("FROM edits WHERE status=")) {
+            return true;
+        }
+        // Trash / recycle bin queries must never be rewritten with timeline active-item filters (#117)
+        if (TRASH_QUERY_PATTERN.matcher(sql).find()) {
             return true;
         }
         return false;

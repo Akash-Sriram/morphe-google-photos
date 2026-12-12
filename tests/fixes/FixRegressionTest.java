@@ -47,7 +47,11 @@ public final class FixRegressionTest {
                 "SELECT * FROM (SELECT _id FROM media WHERE media._id IN(?) AND burst_media.bucket_id IS NULL)",
                 "SELECT * FROM remote_media CROSS JOIN media USING (dedup_key) WHERE remote_media.media_key IN(?,?) AND burst_media.bucket_id IS NULL",
                 "SELECT * FROM (SELECT _id FROM media WHERE burst_media.bucket_id IS NULL) LEFT JOIN local_media ON (media.dedup_key = local_media.dedup_key) WHERE local_media.desired_state = ?",
-                "SELECT * FROM ((SELECT dedup_key FROM local_media WHERE dedup_key IN (SELECT original_fingerprint FROM edits WHERE status = 3))) WHERE burst_media.bucket_id IS NULL"
+                "SELECT * FROM ((SELECT dedup_key FROM local_media WHERE dedup_key IN (SELECT original_fingerprint FROM edits WHERE status = 3))) WHERE burst_media.bucket_id IS NULL",
+                "SELECT media.dedup_key FROM media LEFT JOIN burst_media USING (dedup_key) WHERE burst_media.bucket_id IS NULL AND media.trash_timestamp > 0 AND media.is_deleted = 0",
+                "SELECT media.dedup_key FROM media WHERE media.trash_timestamp IS NOT NULL AND media.is_deleted = 0",
+                "SELECT media.dedup_key FROM media WHERE media.trash_timestamp != 0 AND media.is_deleted = 0",
+                "SELECT * FROM remote_media WHERE remote_media.state = 2"
         }) {
             check(TimelineSqlRewriter.isFolderQuery(folderSql), "Expected non-timeline query exemption: " + folderSql);
             check(TimelineSqlRewriter.rewriteTimelineSqlQuery(folderSql, Set.of()).equals(folderSql),
@@ -242,6 +246,10 @@ public final class FixRegressionTest {
                     true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID), false, true));
             System.out.println("SQL_REBUILD_SHOW_CAM_SCR=" + TimelineSqlRewriter.buildDateHeaderQuery(
                     true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "1028075469"), false, true));
+            String trashBinSql = "SELECT media.dedup_key FROM media LEFT JOIN burst_media USING (dedup_key) "
+                    + "WHERE burst_media.bucket_id IS NULL AND media.trash_timestamp > 0 AND media.is_deleted = 0";
+            System.out.println("SQL_TRASH_ALLOW=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(trashBinSql, cameraOnly));
+            System.out.println("SQL_TRASH_EXCL=" + TimelineSqlRewriter.rewriteTimelineSqlQuery(trashBinSql, cameraOnly, true, true));
             System.out.println("SQL_REBUILD_EXCL_OPT_A=" + TimelineSqlRewriter.buildDateHeaderQuery(
                     true, Set.of(TimelineSqlRewriter.DEFAULT_CAMERA_BUCKET_ID, "777888999"), true, true));
             System.out.println("SQL_REBUILD_EXCL_OPT_B=" + TimelineSqlRewriter.buildDateHeaderQuery(
