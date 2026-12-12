@@ -1,3 +1,64 @@
+## [1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.6...v1.20.0-dev.7) (2026-12-06)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Maps:** remove unnecessary MicroG Location permission prompt and Info Panel map gate ([#113](https://github.com/Akash-Sriram/morphe-google-photos/issues/113)) ([c23fb2a](https://github.com/Akash-Sriram/morphe-google-photos/commit/c23fb2aef4dd47a328506302711afab344255101))
+
+## [1.20.0-dev.6](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.5...v1.20.0-dev.6) (2026-12-06)
+
+### ✨ New Features
+
+* **Google Photos - Patches:** unbundle Morphe Core, harden security/tests, and add 8.3.0.1035852144 target ([1e95715](https://github.com/Akash-Sriram/morphe-google-photos/commit/1e957151241a92ccf59888ae78292336db7f6040)), closes [#101](https://github.com/Akash-Sriram/morphe-google-photos/issues/101) [#112](https://github.com/Akash-Sriram/morphe-google-photos/issues/112)
+
+## [1.20.0-dev.5](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.4...v1.20.0-dev.5) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Toolkit,Lint:** resolve Safe Offload resume, API 30, locale, and backup notification bugs; add full test & bug-finder suite ([8c51be0](https://github.com/Akash-Sriram/morphe-google-photos/commit/8c51be0d4a13a68bc6c5bcbdb73ce6e85772894a))
+
+## [1.20.0-dev.4](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.3...v1.20.0-dev.4) (2026-12-05)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Gms:** spoof Chime/GNP protobuf application_id setters ([#107](https://github.com/Akash-Sriram/morphe-google-photos/issues/107)) ([a436e3c](https://github.com/Akash-Sriram/morphe-google-photos/commit/a436e3c7433d1348cdc707f39f35fcc73b0cc268))
+
+### ✨ New Features
+
+* **Google Photos - Timeline:** add Hide selected folders mode and instant grid cache rebuild ([#110](https://github.com/Akash-Sriram/morphe-google-photos/issues/110)) ([499627e](https://github.com/Akash-Sriram/morphe-google-photos/commit/499627efb41459c4ad8dda8112191651ddf3029b))
+
+## [1.20.0-dev.3](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.2...v1.20.0-dev.3) (2026-12-04)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Gms:** restore GNP target package spoof and spoof FIS headers ([#107](https://github.com/Akash-Sriram/morphe-google-photos/issues/107)) ([58b821a](https://github.com/Akash-Sriram/morphe-google-photos/commit/58b821a111054f3f93b643b8a81fb10bde29ad73))
+* **Google Photos - Patches:** harden register-width bytecode helpers and shared extensions ([778a77e](https://github.com/Akash-Sriram/morphe-google-photos/commit/778a77ed1e340c8fb5afc0dc724e60c06faf5fa6))
+
+### ✨ New Features
+
+* **Google Photos - Ai:** add auto-download pause toggle and cached model deletion ([#109](https://github.com/Akash-Sriram/morphe-google-photos/issues/109)) ([72f77c4](https://github.com/Akash-Sriram/morphe-google-photos/commit/72f77c47f2cc4f8a25f7cd81a9664c5755e4cad9))
+* **Google Photos - Compat:** add 8.3.0.1034681970 and promote 8.2.1.1030301731 to recommended ([caa2b39](https://github.com/Akash-Sriram/morphe-google-photos/commit/caa2b399f3101732b582541a43187bd16e0e56fa))
+* **Google Photos - Toolkit:** add smart batch export engine, fast launch UX, and stall recovery ([05ea674](https://github.com/Akash-Sriram/morphe-google-photos/commit/05ea674e4cbb802a5174e93732f43d423017e2ab))
+* **Google Photos - Ui:** overhaul Morphe Settings, Toolkit, Queue, and M3 dialogs ([4a86598](https://github.com/Akash-Sriram/morphe-google-photos/commit/4a865984061898f40d7b920f9dfa70ee0034e414))
+
+## [1.20.0-dev.2](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.20.0-dev.1...v1.20.0-dev.2) (2026-12-03)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Patches:** append nop after bare trailing smali labels ([#103](https://github.com/Akash-Sriram/morphe-google-photos/issues/103), [#105](https://github.com/Akash-Sriram/morphe-google-photos/issues/105)) ([a8294e1](https://github.com/Akash-Sriram/morphe-google-photos/commit/a8294e115881be146b72300ca6da16ffe4ad3e7b))
+* **Google Photos - Repo:** restore patches-bundle.png and add regression CI ([#14](https://github.com/Akash-Sriram/morphe-google-photos/issues/14)) ([cdbf29b](https://github.com/Akash-Sriram/morphe-google-photos/commit/cdbf29b0cbd06e36ab4df7d1f1983a20892cb3ed))
+* **Google Photos - Timeline:** automatically restart Photos when timeline folders change ([#106](https://github.com/Akash-Sriram/morphe-google-photos/issues/106)) ([b0ad4bf](https://github.com/Akash-Sriram/morphe-google-photos/commit/b0ad4bfead1eb887bbb99aa732bda9ca7e8c836d))
+* **Google Photos - Timeline:** harden v8.3 folder filtering, cloud visibility, and WAL cache invalidation ([#106](https://github.com/Akash-Sriram/morphe-google-photos/issues/106)) ([7de21ce](https://github.com/Akash-Sriram/morphe-google-photos/commit/7de21ce46efade0a7e33332e5e08c945ccf786e9))
+
+## [1.20.0-dev.1](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.19.0...v1.20.0-dev.1) (2026-12-02)
+
+### 🐛 Bug Fixes
+
+* **Google Photos - Toolkit:** clarify error when trashing shared-only items ([ea80232](https://github.com/Akash-Sriram/morphe-google-photos/commit/ea8023226762303df2fdff804e34d347ff905d45))
+
+### 🚀 Updated App Support
+
+* **Google Photos - Compat:** next app version release ([afa0a41](https://github.com/Akash-Sriram/morphe-google-photos/commit/afa0a410d18afab397379616bdd9124466fbcf5a))
+
 ## [1.19.0](https://github.com/Akash-Sriram/morphe-google-photos/compare/v1.18.0...v1.19.0) (2026-12-02)
 
 ### 🐛 Bug Fixes
