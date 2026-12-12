@@ -45,7 +45,8 @@ Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been 
 | **DCIM & backup folder control** | `ON` | `photos-only-backup` (`toggle-off`) | Decouples `DCIM/Camera` auto-backup, restores per-folder backup toggles & badges, and optionally adds *Upload photos only*. |
 | **Timeline folder filter** | `ON` | — | Per-folder allowlist / hide-selected-folders filter for the main Photos timeline with instant grid cache invalidation. |
 | **Restore Made for You & creation downloads** | `ON` | — | Restores the Made for You carousel in the Create tab and exports Creations & Stories locally to `Pictures/Google Photos`. |
-| **Google Photos toolkit** | `ON` | — | Native Media Toolkit, WebView Toolkit bridge, Storage & Cache Cleaner, Safe Offload, and resumable Batch Export Queue. |
+| **Google Photos toolkit** | `ON` | — | 100% Native Media Toolkit, Storage & Cache Cleaner, Safe Offload, and resumable Batch Export Queue. |
+| **Share privacy & EXIF scrubber** | `ON` | — | Strips tracking parameters (`utm_*`, `fbclid`, `gclid`, `si`, `igsh`) from shared links and losslessly scrubs EXIF/GPS/XMP/IPTC & Motion trailers on outgoing JPEG shares. |
 | **Phenotype flag manager** | `ON` | `apply-curated-presets` (`true`) | In-app Phenotype flag search/override manager with curated UI, AI Search, and Editor presets. |
 | **Floating tab bar** | `ON` | `default-mode` (`stock`) | Switches the bottom Floating Menu Bar between **Stock**, **Compact**, and **Minimal** (icon-only) modes. |
 | **Story fonts & Memory carousel** | `ON` | — | Preloads Google Sans story fonts for Skottie rendering and enables Memory carousel typography & styling. |
@@ -95,7 +96,7 @@ Switching the backup profile to **Original device (Disabled)** restores your phy
 * **Floating Tab Bar:** Switch bottom navigation styling between **Stock**, **Compact**, and **Minimal** without re-patching.
 
 ### 🛠️ Google Photos Toolkit & Safe Batch Export
-* **Native Media Toolkit & WebView Bridge:** Browse and run local media management, deduplication, and batch planning tools directly inside the app.
+* **Native Media Toolkit:** Browse and run local media management, deduplication, Safe Offload, and batch planning tools directly inside the app.
 * **Resumable Batch Export Queue:** Foreground-service-backed exporter with session ledger recovery, thermal throttling (`ThermalGovernor`), and **Safe Offload** output to **`Pictures/GooglePhotos_Export`** to avoid auto-rebackup loops.
 * **Storage & Cache Cleaner:** One-tap cleanup of toolkit thumbnail memory caches and temporary export artifacts.
 

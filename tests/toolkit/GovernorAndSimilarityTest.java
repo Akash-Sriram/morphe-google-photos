@@ -6,6 +6,7 @@ import android.os.BatteryManager;
 import android.os.PowerManager;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.MediaItem;
 import app.morphe.extension.shared.patches.toolkit.ThermalGovernor;
+import app.morphe.extension.shared.patches.toolkit.similarity.DuplicateFinder;
 import app.morphe.extension.shared.patches.toolkit.similarity.ImageSimilarityEngine;
 
 import java.io.File;
@@ -109,6 +110,80 @@ public final class GovernorAndSimilarityTest {
                     "Higher-resolution item must rank ahead of lower-res, and both marked isDuplicate");
             check(unique.clusterId == 0 && !unique.isDuplicate,
                     "Singleton unique item must not be grouped into a cluster");
+
+            // 3. DuplicateFinder scalable 64-bit dHash caching, 32-item chunked scanning, 5k+ MIH clustering & live Keep rules
+            DuplicateFinder.clearStateAndCache();
+            check(DuplicateFinder.clampCompareLimit(50) == 100
+                            && DuplicateFinder.clampCompareLimit(0) == DuplicateFinder.DEFAULT_COMPARE_LIMIT
+                            && DuplicateFinder.clampCompareLimit(100_000) == 50_000,
+                    "Compare limit must clamp cleanly between 100 and 50000");
+
+            // Chunked scan (>32 items) populates dHash cache and skips redundant fetches on rescan
+            java.util.List<MediaItem> chunked = new java.util.ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                MediaItem it = mediaItem("c_" + i, false, 1000 + i * 10, 1000, 10_000L + (40 - i) * 100L, 1_000_000L + i * 1000L, 0L);
+                chunked.add(it);
+            }
+            java.util.concurrent.atomic.AtomicInteger fetchCalls = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.List<Integer> progressCounts = new java.util.ArrayList<>();
+            List<List<MediaItem>> chunkClusters = DuplicateFinder.scanAndCluster(
+                    chunked,
+                    100,
+                    0.90f,
+                    DuplicateFinder.KeepRule.BEST_QUALITY,
+                    it -> {
+                        fetchCalls.incrementAndGet();
+                        return Bitmap.createBitmap(gradPixels, 9, 8, Bitmap.Config.ARGB_8888);
+                    },
+                    (done, total) -> progressCounts.add(done),
+                    () -> false
+            );
+            check(fetchCalls.get() == 40 && DuplicateFinder.getCachedHashCount() == 40
+                            && progressCounts.size() >= 2 && chunkClusters.size() == 1 && chunkClusters.get(0).size() == 40,
+                    "First scan must hash all 40 items in chunks and cache 40 compact dHashes");
+
+            // Re-scanning with fresh unhashed MediaItem instances reuses DHASH_CACHE with 0 fetches
+            java.util.List<MediaItem> secondPass = new java.util.ArrayList<>();
+            for (int i = 0; i < 40; i++) {
+                secondPass.add(mediaItem("c_" + i, false, 1000 + i * 10, 1000, 10_000L + (40 - i) * 100L, 1_000_000L + i * 1000L, 0L));
+            }
+            int prevFetches = fetchCalls.get();
+            DuplicateFinder.scanAndCluster(
+                    secondPass, 100, 0.90f, DuplicateFinder.KeepRule.BEST_QUALITY,
+                    it -> { fetchCalls.incrementAndGet(); return null; },
+                    null, () -> false);
+            check(fetchCalls.get() == prevFetches, "Cached 64-bit dHashes must eliminate duplicate thumbnail fetches");
+
+            // Live Keep rule switching without rescanning
+            List<MediaItem> oldestFlat = DuplicateFinder.applyKeepRule(chunkClusters, DuplicateFinder.KeepRule.OLDEST);
+            check("c_0".equals(oldestFlat.get(0).dedupKey) && !oldestFlat.get(0).isDuplicate && oldestFlat.get(1).isDuplicate,
+                    "KeepRule.OLDEST must keep c_0 without rescanning");
+            List<MediaItem> newestFlat = DuplicateFinder.applyKeepRule(chunkClusters, DuplicateFinder.KeepRule.NEWEST);
+            check("c_39".equals(newestFlat.get(0).dedupKey) && !newestFlat.get(0).isDuplicate,
+                    "KeepRule.NEWEST must keep c_39 without rescanning");
+            List<MediaItem> largestFlat = DuplicateFinder.applyKeepRule(chunkClusters, DuplicateFinder.KeepRule.LARGEST);
+            check("c_0".equals(largestFlat.get(0).dedupKey),
+                    "KeepRule.LARGEST must keep c_0");
+            List<MediaItem> smallestFlat = DuplicateFinder.applyKeepRule(chunkClusters, DuplicateFinder.KeepRule.SMALLEST);
+            check("c_39".equals(smallestFlat.get(0).dedupKey),
+                    "KeepRule.SMALLEST must keep c_39");
+
+            // 10,000-item scalable clustering smoke check (unique hashes + injected duplicate pair)
+            java.util.List<MediaItem> scaleItems = new java.util.ArrayList<>(10_000);
+            for (int i = 0; i < 9_998; i++) {
+                long spreadHash = ((long) (i + 1) * 0x9E3779B97F4A7C15L);
+                if (spreadHash == 0L) spreadHash = 123456789L;
+                scaleItems.add(mediaItem("s_" + i, false, 1000, 1000, 1000L, i + 1L, spreadHash));
+            }
+            scaleItems.add(mediaItem("dup_a", false, 4000, 3000, 5000L, 100L, 0x123456789ABCDEF0L));
+            scaleItems.add(mediaItem("dup_b", false, 1200, 900, 2000L, 100L, 0x123456789ABCDEF1L));
+            long tStart = System.currentTimeMillis();
+            List<List<MediaItem>> scaleClusters = DuplicateFinder.clusterByHamming(scaleItems, 0.90f);
+            long elapsedMs = System.currentTimeMillis() - tStart;
+            check(scaleClusters.size() == 1 && scaleClusters.get(0).size() == 2 && elapsedMs < 3000L,
+                    "10k MIH clustering should quickly isolate exact near-duplicate pair, elapsed=" + elapsedMs + "ms");
+
+            DuplicateFinder.clearStateAndCache();
         } finally {
             Files.walk(tmp).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
                 try { Files.deleteIfExists(p); } catch (Exception ignored) {}

@@ -20,8 +20,10 @@ import app.morphe.patches.googlephotos.misc.flags.settingsPatch
 import app.morphe.patches.googlephotos.misc.flags.toolkitBindingsPatch
 import app.morphe.patches.googlephotos.misc.gms.findDeadLowRegistersAt
 import app.morphe.patches.googlephotos.misc.gms.gmsCoreSupportPatch
+import app.morphe.patches.googlephotos.misc.privacy.photosPrivacyPatch
 import app.morphe.patches.googlephotos.misc.theme.amoledDarkThemePatch
 import app.morphe.patches.shared.misc.hex.Replacement
+import app.morphe.util.ReturnVoidSafety
 import app.morphe.util.cloneMutable
 import app.morphe.util.containsLiteralInstruction
 import app.morphe.util.indexOfFirstLiteralInstruction
@@ -388,9 +390,10 @@ class BytecodeAndGmsTests {
             storyFontsAndMemoriesPatch,
             spoofFeaturesPatch,
             toolkitBindingsPatch,
+            photosPrivacyPatch,
         )
-        assertEquals(13, patches.size)
-        assertEquals(13, patches.map { it.name }.toSet().size)
+        assertEquals(14, patches.size)
+        assertEquals(14, patches.map { it.name }.toSet().size)
 
         // Every patch defaults to true except opt-in Custom branding and Auto-download AI models
         assertFalse(customBrandingPatch.default)
@@ -464,9 +467,51 @@ class BytecodeAndGmsTests {
             creationDownloaderPatch,
             aiModelSeederPatch,
             toolkitBindingsPatch,
+            photosPrivacyPatch,
         )
         settingsDependents.forEach { patch ->
             assertTrue("Expected ${patch.name} to depend on Morphe settings", settingsPatch in patch.dependencies)
         }
+    }
+
+    @Test
+    fun `ReturnVoidSafety detects clobbered parameter registers at return sites`() {
+        // Instance method: 3 locals (v0..v2) + 2 params (p0=v3, p1=v4) => registerCount=5
+        // p1 (v4) is overwritten with const/4 before RETURN_VOID at index 1.
+        val clobbered = makeMethod(
+            "V",
+            5,
+            listOf(
+                ImmutableInstruction11n(Opcode.CONST_4, 4, 0),
+                ImmutableInstruction10x(Opcode.RETURN_VOID),
+            ),
+        )
+        assertFalse(ReturnVoidSafety.isParameterSafeAt(clobbered, 1, 1))
+        assertTrue(ReturnVoidSafety.isParameterSafeAt(clobbered, 1, 0))
+        assertTrue(ReturnVoidSafety.findSafeReturnIndices(clobbered, Opcode.RETURN_VOID, 1).isEmpty())
+        assertEquals(listOf(1), ReturnVoidSafety.findSafeReturnIndices(clobbered, Opcode.RETURN_VOID, 0))
+
+        // Clean method: only touches v0 before RETURN_VOID
+        val clean = makeMethod(
+            "V",
+            5,
+            listOf(
+                ImmutableInstruction11n(Opcode.CONST_4, 0, 1),
+                ImmutableInstruction10x(Opcode.RETURN_VOID),
+            ),
+        )
+        assertTrue(ReturnVoidSafety.isParameterSafeAt(clean, 1, 1))
+        assertEquals(listOf(1), ReturnVoidSafety.findSafeReturnIndices(clean, Opcode.RETURN_VOID, 1))
+
+        // Wide register clobber at v3 (p0=v3, p1=v4) via CONST_WIDE_16/CONST_4 on v3 also clobbers v4 if wide!
+        val wideClobbered = makeMethod(
+            "V",
+            5,
+            listOf(
+                com.android.tools.smali.dexlib2.immutable.instruction.ImmutableInstruction21s(Opcode.CONST_WIDE_16, 3, 0),
+                ImmutableInstruction10x(Opcode.RETURN_VOID),
+            ),
+        )
+        assertFalse(ReturnVoidSafety.isParameterSafeAt(wideClobbered, 1, 1))
     }
 }

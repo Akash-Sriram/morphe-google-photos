@@ -16,7 +16,7 @@
 | **DCIM &amp; backup folder control** | Prevents Camera/DCIM folders from auto-backing up unless enabled, restores independent Camera folder backup controls &amp; upload status badges, and optionally adds the 'Upload photos only' toggle inside Morphe Settings.<br><sub>Options: Upload photos only control</sub> |
 | **Floating tab bar** | Enables Floating Menu Bar style switching (Stock / Compact / Minimal), adjustable both at patch time and inside Morphe Settings.<br><sub>Options: Default floating bar style</sub> |
 | **GmsCore support** | Enables GmsCore / MicroG support and renames package for non-root installs. Leave enabled for standard non-root installs; disable only for rooted system installs using genuine Google Play Services.<br><sub>Options: Package name</sub> |
-| **Google Photos toolkit** | Enables the Native Media Toolkit, WebView Toolkit bridge, and resumable Batch Export Queue inside Morphe Settings. |
+| **Google Photos toolkit** | Enables the Native Media Toolkit, Safe Offload, Storage Cleaner, and resumable Batch Export Queue inside Morphe Settings. |
 | **Morphe settings** | Adds the in-app Morphe Settings hub inside Google Photos Settings, including diagnostics, session logs, and shared settings screens for other Morphe patches. |
 | **Phenotype flag manager** | Enables the in-app Phenotype Flag Manager, curated feature flag presets (Ultra Pixel, Modern UI, Editor), and automatic curated flag overrides on startup.<br><sub>Options: Apply curated flag presets on startup</sub> |
 | **Restore Made for You &amp; creation downloads** | Restores the Made for You carousel in the Create tab and enables local saving of Creations and Stories without cloud upload. |

@@ -321,7 +321,7 @@
     },
     {
       "name": "Google Photos toolkit",
-      "description": "Enables the Native Media Toolkit, WebView Toolkit bridge, and resumable Batch Export Queue inside Morphe Settings.",
+      "description": "Enables the Native Media Toolkit, Safe Offload, Storage Cleaner, and resumable Batch Export Queue inside Morphe Settings.",
       "default": true,
       "category": null,
       "compatiblePackages": [
@@ -494,6 +494,47 @@
       "options": []
     },
     {
+      "name": "Share privacy & EXIF scrubber",
+      "description": "Strips tracking parameters (utm_*, fbclid, gclid, si, igsh) from shared links and losslessly scrubs GPS, EXIF, XMP, IPTC, and Motion Photo trailers on outgoing JPEG shares.",
+      "default": true,
+      "category": null,
+      "compatiblePackages": [
+        {
+          "packageName": "com.google.android.apps.photos",
+          "name": "Google Photos",
+          "description": null,
+          "apkFileType": "APK",
+          "appIconColor": "#FC3F3C",
+          "signatures": null,
+          "formFactor": "MOBILE",
+          "targets": [
+            {
+              "version": "8.3.0.1035852144",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1034681970",
+              "versionCodes": null,
+              "isExperimental": true,
+              "minSdk": null,
+              "description": null
+            },
+            {
+              "version": "8.3.0.1032258758",
+              "versionCodes": null,
+              "isExperimental": false,
+              "minSdk": null,
+              "description": null
+            }
+          ]
+        }
+      ],
+      "options": []
+    },
+    {
       "name": "Spoof features",
       "description": "Spoofs a Pixel XL / Pixel 5 device identity for unlimited Google Photos backup, includes Exynos video encoder compatibility fixes, and works standalone with Auto profile selection.",
       "default": true,
@@ -551,7 +592,7 @@
     },
     {
       "name": "Story fonts & Memory carousel",
-      "description": "Preloads Google Sans story fonts for Skottie rendering and enables the organic scrapbook Memory carousel styling and typography.",
+      "description": "Fetches Google Sans story fonts on demand for Skottie rendering and enables the organic scrapbook Memory carousel styling and typography.",
       "default": true,
       "category": null,
       "compatiblePackages": [

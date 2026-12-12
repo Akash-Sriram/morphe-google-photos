@@ -566,25 +566,27 @@ public final class MediaExportEngine {
                 }
             }
 
-            // 2. Local SQLite local_media path via dedupKey
-            if (!staged && account != null) {
+            // 2. Local full-quality original (local_media dedup_key, filename+timestamp ±2s, or MediaStore)
+            if (!staged) {
                 try {
-                    String localDbPath = StorageScanner.resolveLocalFilePath(account, entry.item.dedupKey);
-                    if (localDbPath != null) {
-                        if (localDbPath.startsWith("content://")) {
-                            InputStream is = appContext.getContentResolver().openInputStream(Uri.parse(localDbPath));
+                    String localSource = LocalOriginalStaging.resolveLocalOriginal(appContext, account, entry.item);
+                    if (localSource != null) {
+                        if (localSource.startsWith("content://")) {
+                            InputStream is = appContext.getContentResolver().openInputStream(Uri.parse(localSource));
                             if (is != null) {
                                 staged = copyStreamToStage(is, stageFile, entry);
                             }
                         } else {
-                            File lf = new File(localDbPath);
+                            String path = localSource.startsWith("file://")
+                                    ? localSource.substring(7) : localSource;
+                            File lf = new File(path);
                             if (lf.exists() && lf.canRead()) {
                                 staged = copyStreamToStage(new FileInputStream(lf), stageFile, entry);
                             }
                         }
                     }
                 } catch (Throwable t) {
-                    entry.error = "Local read failed: " + t.getMessage();
+                    entry.error = "Local original read failed: " + t.getMessage();
                 }
             }
 
@@ -941,21 +943,38 @@ public final class MediaExportEngine {
                 StorageScanner.resolveExportedCopyDedupKeys(appContext, account, origToUri);
 
         List<String> keysToSchedule = new ArrayList<>();
+        List<ExportSessionLedger.Entry> carryQueue = new ArrayList<>();
+        java.util.Map<String, String> verifiedCopyByOrig = new java.util.HashMap<>();
         int activeWindowSize;
+        boolean hasRemainingAwaiting;
         synchronized (trashLock) {
             for (ExportSessionLedger.Entry e : snapshot) {
                 String origDk = e.item.dedupKey;
                 String copyDk = origDk != null ? copyKeysByOrig.get(origDk) : null;
                 if (origDk != null && verifiedKeys != null && verifiedKeys.contains(origDk)) {
-                    if (copyDk != null) activeManualUploads.remove(copyDk);
-                    if (awaitingReupload.remove(e) && !e.isTrashed && !pendingTrashBatch.contains(e)) {
-                        pendingTrashBatch.add(e);
+                    if (copyDk != null && !copyDk.isEmpty()) {
+                        activeManualUploads.remove(copyDk);
+                        verifiedCopyByOrig.put(origDk, copyDk);
                     }
+                    carryQueue.add(e);
                 } else if (copyDk != null && !activeManualUploads.contains(copyDk)) {
                     keysToSchedule.add(copyDk);
                 }
             }
             activeWindowSize = activeManualUploads.size();
+        }
+
+        for (ExportSessionLedger.Entry e : carryQueue) {
+            String origDk = e.item.dedupKey;
+            String copyDk = origDk != null ? verifiedCopyByOrig.get(origDk) : null;
+            if (copyDk != null) {
+                LibraryCarry.applyToCopy(appContext, account, e.item, copyDk);
+            }
+            synchronized (trashLock) {
+                if (awaitingReupload.remove(e) && !e.isTrashed && !pendingTrashBatch.contains(e)) {
+                    pendingTrashBatch.add(e);
+                }
+            }
         }
 
         if (!keysToSchedule.isEmpty()) {
@@ -966,6 +985,44 @@ public final class MediaExportEngine {
                     activeManualUploads.addAll(started);
                 }
             }
+        }
+
+        synchronized (trashLock) {
+            hasRemainingAwaiting = !awaitingReupload.isEmpty();
+        }
+        if (ledger.deleteFromCloudAfter && hasRemainingAwaiting) {
+            SafeOffloadJobService.scheduleVerification(appContext);
+        } else {
+            SafeOffloadJobService.cancelVerification(appContext);
+        }
+    }
+
+    /**
+     * Runs one background verification + metadata carry + trash pass on persisted Safe Offload items.
+     *
+     * @return {@code true} if items still remain awaiting upload confirmation or trash retry.
+     */
+    public boolean verifyPendingSafeOffloadOnce() {
+        if (!ledger.deleteFromCloudAfter) {
+            SafeOffloadJobService.cancelVerification(appContext);
+            return false;
+        }
+        List<ExportSessionLedger.Entry> all = ledger.getAllEntriesCopy();
+        synchronized (trashLock) {
+            for (ExportSessionLedger.Entry e : all) {
+                if (e.status == ExportSessionLedger.ItemStatus.PUBLISHED
+                        && !e.isTrashed
+                        && e.publishedUri != null && !e.publishedUri.isEmpty()
+                        && !awaitingReupload.contains(e)
+                        && !pendingTrashBatch.contains(e)) {
+                    awaitingReupload.add(e);
+                }
+            }
+        }
+        verifyAwaitingReuploads();
+        flushTrashBatch(true);
+        synchronized (trashLock) {
+            return !awaitingReupload.isEmpty() || !pendingTrashBatch.isEmpty();
         }
     }
 

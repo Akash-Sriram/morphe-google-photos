@@ -6,7 +6,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.Locale;
 
-/** URL checks shared by authenticated downloads and the Photos WebView. */
+/** URL checks for authenticated Google media downloads. */
 public final class TrustedGoogleMedia {
     private TrustedGoogleMedia() {}
     public enum Reason { UNTRUSTED_HOST, INSECURE_SCHEME, REDIRECT_BLOCKED, AUTH_FAILED, HTTP_ERROR }

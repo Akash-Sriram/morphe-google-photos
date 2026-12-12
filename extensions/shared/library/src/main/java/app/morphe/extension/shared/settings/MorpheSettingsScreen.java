@@ -47,6 +47,7 @@ import app.morphe.extension.shared.settings.MorpheUiPrimitives.Theme;
 import app.morphe.extension.shared.patches.PhotosModelSeeder;
 import app.morphe.extension.shared.patches.PhotosOnlyBackupFilter;
 import app.morphe.extension.shared.patches.PhotosTimelineFilter;
+import app.morphe.extension.shared.patches.privacy.SharePrivacyHook;
 import app.morphe.extension.shared.patches.toolkit.ExportForegroundService;
 import app.morphe.extension.shared.patches.toolkit.ExportQueueDialog;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger;
@@ -455,6 +456,52 @@ public final class MorpheSettingsScreen {
                     "reset clear flags restore defaults");
         }
         sections.add(secInterface);
+
+        if (SharePrivacyHook.isPatchIncluded()) {
+            SectionHolder secPrivacy = addSection(content, activity, density, theme, "Privacy & Clean Share");
+
+            boolean linkSanOn = SharePrivacyHook.isLinkSanitizerEnabled(activity);
+            final TextView[] tvLinkSubRef = new TextView[1];
+            SettingRowView rowLinkSan = createSwitchRow(activity, density, theme,
+                    "quantum_gm_ic_link_vd_theme_24", MaterialVectorDrawable.TYPE_SHIELD,
+                    "Strip tracking link params",
+                    linkSanOn
+                            ? "ON — Removes utm_*, fbclid, gclid, si, igsh from shared URLs"
+                            : "OFF — Shared links are left untouched",
+                    linkSanOn,
+                    (buttonView, isChecked) -> {
+                        SharePrivacyHook.setLinkSanitizerEnabled(activity, isChecked);
+                        if (tvLinkSubRef[0] != null) {
+                            tvLinkSubRef[0].setText(isChecked
+                                    ? "ON — Removes utm_*, fbclid, gclid, si, igsh from shared URLs"
+                                    : "OFF — Shared links are left untouched");
+                        }
+                    });
+            tvLinkSubRef[0] = rowLinkSan.subtitle;
+            addRowToSection(secPrivacy, rowLinkSan, "privacy link sanitizer utm fbclid gclid si igsh tracking share");
+
+            boolean cleanExifOn = SharePrivacyHook.isCleanShareExifEnabled(activity);
+            final TextView[] tvExifSubRef = new TextView[1];
+            SettingRowView rowCleanExif = createSwitchRow(activity, density, theme,
+                    "quantum_gm_ic_visibility_off_vd_theme_24", MaterialVectorDrawable.TYPE_SHIELD,
+                    "Clean Share EXIF & GPS",
+                    cleanExifOn
+                            ? "ON — Strips GPS, camera EXIF, XMP, IPTC & Motion trailers on JPEG share"
+                            : "OFF — Original photo metadata is shared untouched",
+                    cleanExifOn,
+                    (buttonView, isChecked) -> {
+                        SharePrivacyHook.setCleanShareExifEnabled(activity, isChecked);
+                        if (tvExifSubRef[0] != null) {
+                            tvExifSubRef[0].setText(isChecked
+                                    ? "ON — Strips GPS, camera EXIF, XMP, IPTC & Motion trailers on JPEG share"
+                                    : "OFF — Original photo metadata is shared untouched");
+                        }
+                    });
+            tvExifSubRef[0] = rowCleanExif.subtitle;
+            addRowToSection(secPrivacy, rowCleanExif, "clean share exif gps xmp iptc motion photo metadata scrub privacy");
+
+            sections.add(secPrivacy);
+        }
 
         // ─────────────────────────────────────────────────────────────────────
         // Section C: AI, Diagnostics & Cache

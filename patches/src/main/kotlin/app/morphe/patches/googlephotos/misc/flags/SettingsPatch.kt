@@ -5,6 +5,7 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.instructions
 import app.morphe.patcher.extensions.InstructionExtensions.replaceInstruction
 import app.morphe.patcher.patch.bytecodePatch
+import app.morphe.patcher.patch.resourcePatch
 import app.morphe.patcher.resource.ResourceType
 import app.morphe.patcher.resource.hasResourceId
 import app.morphe.patcher.resource.resourceId
@@ -17,7 +18,26 @@ import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstructio
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import org.w3c.dom.Element
 import java.util.logging.Logger
+
+private val settingsThemeResourcePatch = resourcePatch {
+    execute {
+        document("AndroidManifest.xml").use { doc ->
+            val activities = doc.getElementsByTagName("activity")
+            for (i in 0 until activities.length) {
+                val activity = activities.item(i) as? Element ?: continue
+                val activityName = activity.getAttribute("android:name")
+                if (activityName == "com.google.android.apps.photos.settings.InternalActivity" ||
+                    activityName == ".settings.InternalActivity"
+                ) {
+                    activity.setAttribute("android:theme", "@style/Theme.Photos")
+                    break
+                }
+            }
+        }
+    }
+}
 
 @Suppress("unused")
 val settingsPatch = bytecodePatch(
@@ -30,6 +50,7 @@ val settingsPatch = bytecodePatch(
     dependsOn(
         sharedExtensionPatch,
         resourceMappingPatch,
+        settingsThemeResourcePatch,
     )
 
     execute {

@@ -11,8 +11,11 @@ import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.Entry;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.ItemStatus;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.SessionSnapshot;
 import app.morphe.extension.shared.patches.toolkit.ExportSessionLedger.SessionState;
+import app.morphe.extension.shared.patches.toolkit.LibraryCarry;
+import app.morphe.extension.shared.patches.toolkit.LocalOriginalStaging;
 import app.morphe.extension.shared.patches.toolkit.ManualBackupScheduler;
 import app.morphe.extension.shared.patches.toolkit.MediaExportEngine;
+import app.morphe.extension.shared.patches.toolkit.SafeOffloadJobService;
 import app.morphe.extension.shared.patches.toolkit.NativeToolkitDialog;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner;
 import app.morphe.extension.shared.patches.toolkit.StorageScanner.AccountInfo;
@@ -659,6 +662,84 @@ public final class ExportEngineTest {
             java.util.Map<PaletteRole, Integer> fullPalette = PhotosPalette.resolve(attr -> 0xFFABCDEF);
             checkAll(fullPalette != null && fullPalette.size() == PaletteRole.values().length,
                     "PhotosPalette.resolve must map all PaletteRoles when every attribute resolves");
+
+            // Scenario 14: LocalOriginalStaging quality & timestamp tolerance checks
+            MediaItem qItem = new MediaItem("dk_q", "mk_q", "IMG_Q.jpg", 4096L, 4096L,
+                    1700005000000L, "https://lh3.googleusercontent.com/q", 0L, 4000, 3000,
+                    0L, false, false, false, "image/jpeg", 0.0, 0.0, "");
+            checkAll(LocalOriginalStaging.matchesQuality(4096L, 4000, 3000, qItem),
+                    "Exact size and dimensions must pass LocalOriginalStaging.matchesQuality");
+            checkAll(LocalOriginalStaging.matchesQuality(4096L, 3000, 4000, qItem),
+                    "Rotated dimensions with exact byte size must pass LocalOriginalStaging.matchesQuality");
+            checkAll(!LocalOriginalStaging.matchesQuality(2048L, 4000, 3000, qItem),
+                    "Compressed/wrong byte size must fail LocalOriginalStaging.matchesQuality");
+            checkAll(!LocalOriginalStaging.matchesQuality(4096L, 1920, 1080, qItem),
+                    "Downscaled resolution must fail LocalOriginalStaging.matchesQuality");
+            checkAll(LocalOriginalStaging.withinTimestampTolerance(1700005001500L, 1700005000000L),
+                    "+1.5s capture timestamp must be within 2s tolerance");
+            checkAll(LocalOriginalStaging.withinTimestampTolerance(1700005001L, 1700005000000L),
+                    "Epoch seconds must normalize cleanly against ms timestamp");
+            checkAll(!LocalOriginalStaging.withinTimestampTolerance(1700005002500L, 1700005000000L),
+                    "+2.5s capture timestamp must exceed 2s tolerance");
+
+            // Scenario 15: LibraryCarry preserves favorite, archive, and albums BEFORE trashing original
+            StorageScanner.reset();
+            ROUTES.clear();
+            engine.clearSession();
+            MediaItem carryItem = new MediaItem("dk_carry_orig", "mk_carry", "CARRY.jpg", 32_768L, 32_768L,
+                    1700006000000L, "https://lh3.googleusercontent.com/carry", 0L, 0, 0,
+                    0L, true, true, false, "image/jpeg", 0.0, 0.0, "");
+            enqueueRoute("/carry", (url, auth, range) ->
+                    new MockHttpConnection(200, freeJpeg, freeJpeg.length, null));
+            StorageScanner.exportedCopyDedupOverrides.put("dk_carry_orig", "dk_carry_copy");
+            StorageScanner.metadataSnapshotOverrides.put("dk_carry_orig",
+                    new LibraryCarry.MetadataSnapshot("dk_carry_orig", true, true, Arrays.asList("alb_1", "alb_2")));
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_carry_orig");
+            engine.prepareNewSession(acc, Collections.singletonList(carryItem), true);
+            SessionSnapshot snap15 = engine.executeBlocking();
+            int trashIdx = -1;
+            int favIdx = -1;
+            int archIdx = -1;
+            int alb1Idx = -1;
+            int alb2Idx = -1;
+            for (int idx = 0; idx < StorageScanner.actionLog.size(); idx++) {
+                String a = StorageScanner.actionLog.get(idx);
+                if (a.startsWith("toFavorite:dk_carry_copy:")) favIdx = idx;
+                else if (a.startsWith("toArchive:dk_carry_copy:")) archIdx = idx;
+                else if ("toExistingAlbum:dk_carry_copy:alb_1".equals(a)) alb1Idx = idx;
+                else if ("toExistingAlbum:dk_carry_copy:alb_2".equals(a)) alb2Idx = idx;
+                else if (a.startsWith("toTrash:dk_carry_orig:")) trashIdx = idx;
+            }
+            checkAll(snap15.state == SessionState.COMPLETED && favIdx >= 0 && archIdx >= 0 && alb1Idx >= 0 && alb2Idx >= 0
+                            && trashIdx > Math.max(Math.max(favIdx, archIdx), Math.max(alb1Idx, alb2Idx)),
+                    "LibraryCarry must apply favorite, archive, and album memberships BEFORE trashing original");
+
+            // Scenario 16: SafeOffloadJobService schedules 2m-4m network verification when awaiting re-upload, and executes verification
+            StorageScanner.reset();
+            ROUTES.clear();
+            engine.clearSession();
+            ctx.getJobScheduler().scheduled.clear();
+            MediaItem waitItem = new MediaItem("dk_job_wait", "mk_wait", "WAIT.jpg", 32_768L, 32_768L,
+                    1700007000000L, "https://lh3.googleusercontent.com/wait", 0L, 0, 0,
+                    0L, false, false, false, "image/jpeg", 0.0, 0.0, "");
+            enqueueRoute("/wait", (url, auth, range) ->
+                    new MockHttpConnection(200, freeJpeg, freeJpeg.length, null));
+            engine.prepareNewSession(acc, Collections.singletonList(waitItem), true);
+            SessionSnapshot snap16 = engine.executeBlocking();
+            android.app.job.JobInfo scheduledJob = ctx.getJobScheduler().scheduled.get(SafeOffloadJobService.JOB_ID);
+            checkAll(snap16.state == SessionState.COMPLETED && StorageScanner.trashedItems.isEmpty()
+                            && scheduledJob != null
+                            && scheduledJob.getNetworkType() == android.app.job.JobInfo.NETWORK_TYPE_ANY
+                            && scheduledJob.getMinLatencyMillis() == SafeOffloadJobService.MIN_LATENCY_MS
+                            && scheduledJob.getMaxExecutionDelayMillis() == SafeOffloadJobService.OVERRIDE_DEADLINE_MS,
+                    "Unverified Safe Offload must schedule 2m-4m network-constrained SafeOffloadJobService");
+
+            StorageScanner.verifiedReuploadDedupKeys.add("dk_job_wait");
+            boolean stillPending = engine.verifyPendingSafeOffloadOnce();
+            checkAll(!stillPending && StorageScanner.trashedItems.size() == 1
+                            && "dk_job_wait".equals(StorageScanner.trashedItems.get(0).dedupKey)
+                            && ctx.getJobScheduler().scheduled.isEmpty(),
+                    "SafeOffloadJobService verification pass must trash verified item and cancel job");
 
             engine.clearSession();
         } finally {

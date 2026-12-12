@@ -1,6 +1,8 @@
 import app.morphe.extension.shared.ByteTrieSearch;
 import app.morphe.extension.shared.StringTrieSearch;
 import app.morphe.extension.shared.patches.CdnAssetDownloader;
+import app.morphe.extension.shared.patches.privacy.CleanShareScrubber;
+import app.morphe.extension.shared.patches.privacy.SharedLinkSanitizer;
 import app.morphe.extension.shared.requests.DynamicLinkRedirectResolver;
 import app.morphe.extension.shared.requests.ExportSafety;
 import app.morphe.extension.shared.requests.Route;
@@ -327,6 +329,93 @@ public final class SecurityRegressionTest {
 
         check(!DiagnosticRedactor.sanitize("token ya29.a0AfH6SMC_1234567890ABCDEFGHIJKL").contains("ya29."),
                 "Bare ya29 OAuth2 token must be redacted");
+
+        // Hardened DiagnosticRedactor: PEM keys, JSON camelCase, cloud/AI/GitHub/AWS tokens, userinfo URI, E.164, UUID, IPv4, control chars, ReDoS bound
+        for (String hardenedSecret : new String[]{
+                "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecret\n-----END RSA PRIVATE KEY-----",
+                "{\"accessToken\":\"tok_secret_value\",\"clientSecret\":\"cli_secret\"}",
+                "{\"refreshToken\":\"ref_secret_value\",\"apiKey\":\"AIzaSyD-1234567890123456789012345678901\"}",
+                "ghp_1234567890abcdefghij1234567890abcdefgh",
+                "sk-proj-1234567890abcdefghij123456",
+                "AKIAIOSFODNN7EXAMPLE",
+                "ftp://alice:s3cr3tpass@example.org/file",
+                "call +14155552671 now",
+                "device 550e8400-e29b-41d4-a716-446655440000 logged",
+                "ip 192.168.42.99 connected"}) {
+            String sanitized = DiagnosticRedactor.sanitize(hardenedSecret);
+            check(!sanitized.contains("secret") && !sanitized.contains("s3cr3tpass")
+                    && !sanitized.contains("AIzaSyD") && !sanitized.contains("ghp_")
+                    && !sanitized.contains("sk-proj-") && !sanitized.contains("AKIAIOSFODNN7EXAMPLE")
+                    && !sanitized.contains("+14155552671") && !sanitized.contains("550e8400-e29b")
+                    && !sanitized.contains("192.168.42.99"),
+                    "Hardened secret/PII survived redaction: " + sanitized);
+        }
+        check(DiagnosticRedactor.sanitize("line1\u0000\u0007\nline2").equals("line1\nline2"),
+                "Control chars other than tab/CR/LF must be stripped");
+        check(DiagnosticRedactor.sanitize("Photos v1.20.0.1 build").contains("v1.20.0.1"),
+                "Version tags prefixed with v must not be misredacted as IPv4");
+
+        // SharedLinkSanitizer tests
+        check("https://photos.app.goo.gl/abc?key=AF1QipN9x".equals(
+                SharedLinkSanitizer.sanitizeUrl("https://photos.app.goo.gl/abc?utm_source=share&key=AF1QipN9x&fbclid=123&si=xyz&igsh=ab")),
+                "SharedLinkSanitizer must strip tracking params and keep album key");
+        check("https://photos.google.com/share/S1#viewer".equals(
+                SharedLinkSanitizer.sanitizeUrl("https://photos.google.com/share/S1?gclid=EAI&utm_campaign=c#viewer")),
+                "SharedLinkSanitizer must strip all tracking params cleanly and keep fragment");
+        String msgSan = SharedLinkSanitizer.sanitizeTextUrls("Look: https://photos.app.goo.gl/abc?si=123&key=K1!");
+        check("Look: https://photos.app.goo.gl/abc?key=K1!".equals(msgSan),
+                "SharedLinkSanitizer must sanitize text URLs preserving trailing punctuation: " + msgSan);
+
+        // CleanShareScrubber tests: strips EXIF/XMP/IPTC/COM/Motion MP4, keeps ICC + Orientation
+        java.io.ByteArrayOutputStream jpegIn = new java.io.ByteArrayOutputStream();
+        jpegIn.write(new byte[]{(byte) 0xFF, (byte) 0xD8});
+        // APP1 Exif (MM) with Orientation=6 and secret GPS/Camera marker bytes
+        byte[] exifPayload = new byte[]{
+                'E', 'x', 'i', 'f', 0, 0,
+                'M', 'M', 0, 0x2A, 0, 0, 0, 8,
+                0, 1,
+                0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0,
+                0, 0, 0, 0,
+                'G', 'P', 'S', '_', 'S', 'E', 'C', 'R', 'E', 'T', '_', 'L', 'A', 'T'
+        };
+        jpegIn.write(0xFF); jpegIn.write(0xE1);
+        jpegIn.write(((exifPayload.length + 2) >> 8) & 0xFF); jpegIn.write((exifPayload.length + 2) & 0xFF);
+        jpegIn.write(exifPayload);
+        // COM comment marker
+        byte[] comPayload = "SECRET_CAMERA_SERIAL".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        jpegIn.write(0xFF); jpegIn.write(0xFE);
+        jpegIn.write(0); jpegIn.write(comPayload.length + 2);
+        jpegIn.write(comPayload);
+        // APP2 ICC_PROFILE (should preserve)
+        byte[] iccPayload = "ICC_PROFILE\0test_icc".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        jpegIn.write(0xFF); jpegIn.write(0xE2);
+        jpegIn.write(0); jpegIn.write(iccPayload.length + 2);
+        jpegIn.write(iccPayload);
+        // SOS + dummy entropy bytes + FF 00 stuffed byte + EOI + Motion Photo MP4 trailer
+        jpegIn.write(new byte[]{(byte) 0xFF, (byte) 0xDA, 0, 4, 1, 2});
+        jpegIn.write(new byte[]{0x11, (byte) 0xFF, 0x00, 0x22, (byte) 0xFF, (byte) 0xD9});
+        jpegIn.write("ftypmp42MOTION_VIDEO_TRAILER".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        java.io.ByteArrayOutputStream jpegOut = new java.io.ByteArrayOutputStream();
+        check(CleanShareScrubber.scrubJpeg(new java.io.ByteArrayInputStream(jpegIn.toByteArray()), jpegOut),
+                "CleanShareScrubber must succeed on valid JPEG");
+        byte[] scrubbedBytes = jpegOut.toByteArray();
+        String scrubbedAscii = new String(scrubbedBytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+        check(!scrubbedAscii.contains("GPS_SECRET_LAT")
+                        && !scrubbedAscii.contains("SECRET_CAMERA_SERIAL")
+                        && !scrubbedAscii.contains("MOTION_VIDEO_TRAILER"),
+                "CleanShareScrubber must strip EXIF GPS, COM comments, and trailing Motion Photo MP4");
+        check(scrubbedAscii.contains("ICC_PROFILE\0test_icc"),
+                "CleanShareScrubber must preserve ICC color profile");
+        check(scrubbedBytes[scrubbedBytes.length - 2] == (byte) 0xFF
+                        && scrubbedBytes[scrubbedBytes.length - 1] == (byte) 0xD9,
+                "CleanShareScrubber output must terminate cleanly right at EOI");
+        check(scrubbedAscii.contains("Exif\0\0MM"),
+                "CleanShareScrubber must retain minimal Orientation-only EXIF when Orientation=6");
+        check(!CleanShareScrubber.scrubJpeg(
+                new java.io.ByteArrayInputStream(new byte[]{(byte) 0x89, 'P', 'N', 'G'}),
+                new java.io.ByteArrayOutputStream()),
+                "CleanShareScrubber must return false on non-JPEG streams");
 
         System.out.println("Passed " + checks + " security checks (no network).");
     }

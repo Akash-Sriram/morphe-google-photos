@@ -1,5 +1,6 @@
 package android.content;
 
+import android.app.job.JobScheduler;
 import android.content.pm.ApplicationInfo;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
@@ -14,6 +15,7 @@ public class Context {
     public static final int MODE_PRIVATE = 0;
     public static final String CONNECTIVITY_SERVICE = "connectivity";
     public static final String POWER_SERVICE = "power";
+    public static final String JOB_SCHEDULER_SERVICE = "jobscheduler";
 
     private final File rootDir;
     private final File filesDir;
@@ -25,6 +27,7 @@ public class Context {
     private final Map<String, SharedPreferences> prefsMap = new ConcurrentHashMap<>();
     private final ConnectivityManager connectivityManager = new ConnectivityManager();
     private final PowerManager powerManager = new PowerManager();
+    private final JobScheduler jobScheduler = new JobScheduler();
     public volatile Intent mockStickyBatteryIntent = null;
 
     public Context(File rootDir, File assetsDir) {
@@ -54,7 +57,12 @@ public class Context {
     public Object getSystemService(String name) {
         if (CONNECTIVITY_SERVICE.equals(name)) return connectivityManager;
         if (POWER_SERVICE.equals(name)) return powerManager;
+        if (JOB_SCHEDULER_SERVICE.equals(name)) return jobScheduler;
         return null;
+    }
+
+    public JobScheduler getJobScheduler() {
+        return jobScheduler;
     }
 
     public PowerManager getPowerManager() {

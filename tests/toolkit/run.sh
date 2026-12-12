@@ -17,11 +17,15 @@ $src_dir/requests/TrustedGoogleMedia.java
 $src_dir/requests/MediaExport.java
 $src_dir/patches/toolkit/DedupBreaker.java
 $src_dir/patches/toolkit/ToolkitBindings.java
+$src_dir/patches/toolkit/LocalOriginalStaging.java
+$src_dir/patches/toolkit/LibraryCarry.java
 $src_dir/patches/toolkit/ManualBackupScheduler.java
+$src_dir/patches/toolkit/SafeOffloadJobService.java
 $src_dir/patches/toolkit/ThermalGovernor.java
 $src_dir/patches/toolkit/ToolkitBatchPlanner.java
 $src_dir/patches/toolkit/ExportSessionLedger.java
 $src_dir/patches/toolkit/MediaExportEngine.java
+$src_dir/patches/toolkit/similarity/DuplicateFinder.java
 $src_dir/patches/toolkit/similarity/ImageSimilarityEngine.java
 $repo_dir/tests/toolkit/FlagsAndSeederTest.java
 $repo_dir/tests/toolkit/ExportLedgerTest.java

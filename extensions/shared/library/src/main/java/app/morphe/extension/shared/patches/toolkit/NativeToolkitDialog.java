@@ -107,6 +107,7 @@ import java.lang.reflect.Method;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.diagnostics.DiagnosticRedactor;
+import app.morphe.extension.shared.patches.toolkit.similarity.DuplicateFinder;
 import app.morphe.extension.shared.requests.TrustedGoogleMedia;
 import app.morphe.extension.shared.patches.PhenotypeFlagManager;
 import app.morphe.extension.shared.settings.MorpheUiPrimitives.MaterialVectorDrawable;
@@ -122,7 +123,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 1:1 Complete Native Google Photos Toolkit Dialog.
- * Follows the authoritative 3-step workflow from google_photos_toolkit.user.js:
+ * Follows the 3-step native workflow:
  *   Step 1: Choose Source (7 sources)
  *   Step 2: Filter Media (All 21 filters with Space inside, Similarity perceptual hash)
  *   Step 3: Choose Action (All 14 actions)
@@ -407,6 +408,63 @@ public class NativeToolkitDialog {
         Runnable[] updateChipsAndBadgeRef = new Runnable[1];
         Runnable[] onRefreshRef = new Runnable[1];
         final TextView[] btnSelectDuplicatesRef = new TextView[1];
+        final TextView[] btnKeepRuleRef = new TextView[1];
+        final DuplicateFinder.KeepRule[] activeKeepRuleRef = new DuplicateFinder.KeepRule[]{
+                DuplicateFinder.getLastScanState() != null
+                        ? DuplicateFinder.getLastScanState().keepRule
+                        : DuplicateFinder.KeepRule.BEST_QUALITY
+        };
+
+        Runnable renderCurrentItems = () -> {
+            if (btnSelectDuplicatesRef[0] != null) {
+                btnSelectDuplicatesRef[0].setVisibility(currentCriteria.similarityThreshold > 0 ? View.VISIBLE : View.GONE);
+            }
+            if (btnKeepRuleRef[0] != null) {
+                boolean hasClusters = DuplicateFinder.getLastScanState() != null
+                        && !DuplicateFinder.getLastScanState().clusters.isEmpty();
+                btnKeepRuleRef[0].setVisibility(currentCriteria.similarityThreshold > 0 && hasClusters ? View.VISIBLE : View.GONE);
+                btnKeepRuleRef[0].setText("Keep: " + activeKeepRuleRef[0].label);
+            }
+            tvScanButtonLabel.setText("Scan & Filter (" + allQueriedItems.size() + ")");
+            int consuming = 0;
+            int freeCount = 0;
+            long totalQuotaBytes = 0;
+            long totalFreeBytes = 0;
+            long totalActualBytes = 0;
+            for (StorageScanner.MediaItem it : allQueriedItems) {
+                long itemBytes = it.sizeBytes > 0 ? it.sizeBytes : it.quotaBytes;
+                totalActualBytes += itemBytes;
+                if (it.quotaBytes > 0) {
+                    consuming++;
+                    totalQuotaBytes += it.quotaBytes;
+                } else {
+                    freeCount++;
+                    totalFreeBytes += itemBytes;
+                }
+            }
+            if (currentCriteria.similarityThreshold > 0) {
+                int dupCount = 0;
+                int clusterCount = 0;
+                for (StorageScanner.MediaItem it : allQueriedItems) {
+                    if (it.isDuplicate) dupCount++;
+                    if (it.clusterId > clusterCount) clusterCount = it.clusterId;
+                }
+                tvResultsStatus.setText(clusterCount + " duplicate sets (" + dupCount + " duplicates selected, "
+                        + (allQueriedItems.size() - dupCount) + " kept) • Total "
+                        + StorageScanner.formatBytes(totalActualBytes) + " (Consumed "
+                        + StorageScanner.formatBytes(totalQuotaBytes) + ")");
+            } else {
+                tvResultsStatus.setText(allQueriedItems.size() + " matched ("
+                        + StorageScanner.formatBytes(totalActualBytes) + ") • " + consuming
+                        + " consumed (" + StorageScanner.formatBytes(totalQuotaBytes) + ") • "
+                        + freeCount + " free (" + StorageScanner.formatBytes(totalFreeBytes) + ")");
+            }
+            currentPageRef[0] = 0;
+            if (updateSelectionSummaryRef[0] != null) updateSelectionSummaryRef[0].run();
+            renderResults(activity, resultsListContainer, allQueriedItems, selectedMediaKeys,
+                    isGridViewRef[0], updateSelectionSummaryRef[0], density, theme, currentPageRef);
+            if (updateChipsAndBadgeRef[0] != null) updateChipsAndBadgeRef[0].run();
+        };
 
         // ─────────────────────────────────────────────────────────────────────
         // Query Execution Engine
@@ -437,61 +495,41 @@ public class NativeToolkitDialog {
 
                     List<StorageScanner.MediaItem> resultItems = new ArrayList<>(items);
 
-                    // If Similarity filter active, compute hashes & cluster
+                    // If Similarity filter active, compute compact 64-bit dHashes in 32-item chunks (up to 50k) & cluster
                     if (currentCriteria.similarityThreshold > 0 && !items.isEmpty()) {
-                        int hSize = currentCriteria.imageHeight > 0 ? currentCriteria.imageHeight : 16;
-                        int maxCandidates = Math.min(items.size(), 100);
-                        List<StorageScanner.MediaItem> candidates = new ArrayList<>(items.subList(0, maxCandidates));
-
+                        int maxCandidates = Math.min(items.size(),
+                                DuplicateFinder.clampCompareLimit(currentCriteria.compareLimit));
                         MAIN_HANDLER.post(() -> {
                             if (scanSeq == sScanSequence.get()) {
-                                tvResultsStatus.setText("Clustering visual similarity (checking top " + maxCandidates + " items)...");
+                                tvResultsStatus.setText("Hashing up to " + maxCandidates + " items (64-bit dHash)...");
                             }
                         });
-
                         int accId = currentAccount != null ? currentAccount.accountId : 0;
-                        int workerThreads = Math.min(4, Math.max(2, Runtime.getRuntime().availableProcessors()));
-                        ExecutorService thumbPool = Executors.newFixedThreadPool(workerThreads);
-                        CountDownLatch latch = new CountDownLatch(candidates.size());
-
-                        for (StorageScanner.MediaItem it : candidates) {
-                            thumbPool.execute(() -> {
-                                try {
-                                    Bitmap bm = null;
-                                    String url = it.remoteUrl != null ? it.remoteUrl : "";
-                                    synchronized (THUMB_CACHE) {
-                                        bm = THUMB_CACHE.get(url);
+                        List<List<StorageScanner.MediaItem>> clusters = DuplicateFinder.scanAndCluster(
+                                items,
+                                currentCriteria.compareLimit,
+                                currentCriteria.similarityThreshold,
+                                activeKeepRuleRef[0],
+                                it -> fetchThumbSync(activity, it.remoteUrl != null ? it.remoteUrl : "", accId),
+                                (done, total) -> MAIN_HANDLER.post(() -> {
+                                    if (scanSeq == sScanSequence.get()) {
+                                        tvResultsStatus.setText("Hashing similarity " + done + " / " + total + "...");
                                     }
-                                    if (bm == null && !url.isEmpty()) {
-                                        bm = fetchThumbSync(activity, url, accId);
-                                        if (bm != null) {
-                                            synchronized (THUMB_CACHE) {
-                                                THUMB_CACHE.put(url, bm);
-                                            }
-                                        }
-                                    }
-                                    if (bm != null) {
-                                        it.perceptualHash = StorageScanner.calculateAverageHash(bm, hSize);
-                                    }
-                                } catch (Throwable ignored) {
-                                } finally {
-                                    latch.countDown();
-                                }
-                            });
-                        }
-
-                        try {
-                            latch.await(30, TimeUnit.SECONDS);
-                        } catch (InterruptedException ignored) {}
-                        thumbPool.shutdown();
-
+                                }),
+                                () -> scanSeq != sScanSequence.get()
+                        );
                         if (scanSeq != sScanSequence.get()) return;
-
-                        List<List<StorageScanner.MediaItem>> clusters = StorageScanner.clusterSimilarItems(candidates, currentCriteria.similarityThreshold, hSize);
-                        resultItems = new ArrayList<>();
-                        if (!clusters.isEmpty()) {
-                            for (List<StorageScanner.MediaItem> cl : clusters) resultItems.addAll(cl);
-                        }
+                        DuplicateFinder.setLastScanState(new DuplicateFinder.ScanState(
+                                accId,
+                                currentCriteria.similarityThreshold,
+                                DuplicateFinder.clampCompareLimit(currentCriteria.compareLimit),
+                                activeKeepRuleRef[0],
+                                clusters,
+                                System.currentTimeMillis()
+                        ));
+                        resultItems = DuplicateFinder.applyKeepRule(clusters, activeKeepRuleRef[0]);
+                    } else {
+                        DuplicateFinder.setLastScanState(null);
                     }
 
                     if (currentCriteria.similarityThreshold <= 0) {
@@ -533,43 +571,7 @@ public class NativeToolkitDialog {
                         allQueriedItems = new ArrayList<>(finalResults);
                         selectedMediaKeys.clear();
                         selectedMediaKeys.addAll(newSelectedKeys);
-
-                        if (btnSelectDuplicatesRef[0] != null) {
-                            btnSelectDuplicatesRef[0].setVisibility(currentCriteria.similarityThreshold > 0 ? View.VISIBLE : View.GONE);
-                        }
-
-                        tvScanButtonLabel.setText("Scan & Filter (" + allQueriedItems.size() + ")");
-                        int consuming = 0;
-                        int freeCount = 0;
-                        long totalQuotaBytes = 0;
-                        long totalFreeBytes = 0;
-                        long totalActualBytes = 0;
-                        for (StorageScanner.MediaItem it : allQueriedItems) {
-                            long itemBytes = it.sizeBytes > 0 ? it.sizeBytes : it.quotaBytes;
-                            totalActualBytes += itemBytes;
-                            if (it.quotaBytes > 0) {
-                                consuming++;
-                                totalQuotaBytes += it.quotaBytes;
-                            } else {
-                                freeCount++;
-                                totalFreeBytes += itemBytes;
-                            }
-                        }
-                        if (currentCriteria.similarityThreshold > 0) {
-                            int dupCount = 0;
-                            int clusterCount = 0;
-                            for (StorageScanner.MediaItem it : allQueriedItems) {
-                                if (it.isDuplicate) dupCount++;
-                                if (it.clusterId > clusterCount) clusterCount = it.clusterId;
-                            }
-                            tvResultsStatus.setText(clusterCount + " duplicate sets (" + dupCount + " duplicates selected, " + (allQueriedItems.size() - dupCount) + " kept) • Total " + StorageScanner.formatBytes(totalActualBytes) + " (Consumed " + StorageScanner.formatBytes(totalQuotaBytes) + ")");
-                        } else {
-                            tvResultsStatus.setText(allQueriedItems.size() + " matched (" + StorageScanner.formatBytes(totalActualBytes) + ") • " + consuming + " consumed (" + StorageScanner.formatBytes(totalQuotaBytes) + ") • " + freeCount + " free (" + StorageScanner.formatBytes(totalFreeBytes) + ")");
-                        }
-                        currentPageRef[0] = 0;
-                        if (updateSelectionSummaryRef[0] != null) updateSelectionSummaryRef[0].run();
-                        renderResults(activity, resultsListContainer, allQueriedItems, selectedMediaKeys, isGridViewRef[0], updateSelectionSummaryRef[0], density, theme, currentPageRef);
-                        if (updateChipsAndBadgeRef[0] != null) updateChipsAndBadgeRef[0].run();
+                        renderCurrentItems.run();
                     });
                 } catch (Throwable t) {
                     Logger.printException(() -> "Error in runScan", t);
@@ -1363,6 +1365,25 @@ public class NativeToolkitDialog {
         btnSelectDuplicates.setVisibility(View.GONE);
         controlsRow.addView(btnSelectDuplicates);
 
+        TextView btnKeepRule = new TextView(activity);
+        btnKeepRuleRef[0] = btnKeepRule;
+        btnKeepRule.setText("Keep: " + activeKeepRuleRef[0].label);
+        btnKeepRule.setTextSize(12f);
+        btnKeepRule.setTypeface(null, Typeface.BOLD);
+        btnKeepRule.setTextColor(theme.textPrimary);
+        btnKeepRule.setGravity(Gravity.CENTER);
+        btnKeepRule.setMinimumHeight((int) (40 * density));
+        btnKeepRule.setBackground(MorpheUiPrimitives.ripplePillDrawable(
+                theme.surfaceContainer, 0x225AE3CF, theme.cardBorder, (int) Math.max(1, density), 12 * density));
+        btnKeepRule.setPadding((int) (12 * density), (int) (8 * density), (int) (12 * density), (int) (8 * density));
+        LinearLayout.LayoutParams keepLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        keepLp.rightMargin = (int) (6 * density);
+        btnKeepRule.setLayoutParams(keepLp);
+        btnKeepRule.setClickable(true);
+        btnKeepRule.setFocusable(true);
+        btnKeepRule.setVisibility(View.GONE);
+        controlsRow.addView(btnKeepRule);
+
         TextView btnSelectAll = new TextView(activity);
         btnSelectAll.setText("All");
         btnSelectAll.setTextSize(12f);
@@ -1509,6 +1530,41 @@ public class NativeToolkitDialog {
             renderResults(activity, resultsListContainer, allQueriedItems, selectedMediaKeys, isGridViewRef[0], updateSelectionSummaryRef[0], density, theme, currentPageRef);
         });
 
+        btnKeepRule.setOnClickListener(v -> {
+            DuplicateFinder.KeepRule[] rules = DuplicateFinder.KeepRule.values();
+            String[] labels = new String[rules.length];
+            int checked = 0;
+            for (int i = 0; i < rules.length; i++) {
+                labels[i] = rules[i].label;
+                if (rules[i] == activeKeepRuleRef[0]) checked = i;
+            }
+            new android.app.AlertDialog.Builder(activity)
+                    .setTitle("Keep one item per duplicate set")
+                    .setSingleChoiceItems(labels, checked, (dlg, which) -> {
+                        DuplicateFinder.KeepRule chosen = rules[which];
+                        activeKeepRuleRef[0] = chosen;
+                        DuplicateFinder.ScanState st = DuplicateFinder.getLastScanState();
+                        if (st != null && !st.clusters.isEmpty()) {
+                            List<StorageScanner.MediaItem> reranked =
+                                    DuplicateFinder.applyKeepRule(st.clusters, chosen);
+                            DuplicateFinder.setLastScanState(new DuplicateFinder.ScanState(
+                                    st.accountId, st.threshold, st.compareLimit,
+                                    chosen, st.clusters, st.scannedAtMs));
+                            allQueriedItems = new ArrayList<>(reranked);
+                            selectedMediaKeys.clear();
+                            for (StorageScanner.MediaItem it : allQueriedItems) {
+                                if (it.isDuplicate) {
+                                    selectedMediaKeys.add(getItemKey(it));
+                                }
+                            }
+                            renderCurrentItems.run();
+                        }
+                        dlg.dismiss();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
+
         btnSelectAll.setOnClickListener(v -> {
             for (StorageScanner.MediaItem it : allQueriedItems) {
                 selectedMediaKeys.add(getItemKey(it));
@@ -1542,10 +1598,14 @@ public class NativeToolkitDialog {
 
         onRefreshRef[0] = () -> {
             currentCriteria = new StorageScanner.FilterCriteria();
+            DuplicateFinder.setLastScanState(null);
             currentSortOrder = SortOrder.DATE_DESC;
             selectedMediaKeys.clear();
             if (btnSelectDuplicatesRef[0] != null) {
                 btnSelectDuplicatesRef[0].setVisibility(View.GONE);
+            }
+            if (btnKeepRuleRef[0] != null) {
+                btnKeepRuleRef[0].setVisibility(View.GONE);
             }
             if (updateSelectionSummaryRef[0] != null) updateSelectionSummaryRef[0].run();
 
@@ -1623,8 +1683,23 @@ public class NativeToolkitDialog {
             }
         }
 
-        // Run initial scan
-        runScanRef[0].run();
+        // Restore persistent duplicate scan results if available, otherwise run initial scan
+        DuplicateFinder.ScanState savedDupState = DuplicateFinder.getLastScanState();
+        if (savedDupState != null && !savedDupState.clusters.isEmpty()
+                && (currentAccount == null || currentAccount.accountId == savedDupState.accountId)) {
+            currentCriteria.similarityThreshold = savedDupState.threshold;
+            currentCriteria.compareLimit = savedDupState.compareLimit;
+            activeKeepRuleRef[0] = savedDupState.keepRule;
+            allQueriedItems = DuplicateFinder.applyKeepRule(savedDupState.clusters, activeKeepRuleRef[0]);
+            selectedMediaKeys.clear();
+            for (StorageScanner.MediaItem it : allQueriedItems) {
+                if (it.isDuplicate) selectedMediaKeys.add(getItemKey(it));
+            }
+            if (sProgressBar != null) sProgressBar.setVisibility(View.GONE);
+            renderCurrentItems.run();
+        } else {
+            runScanRef[0].run();
+        }
     }
 
     private interface OnIndexSelectedListener {
@@ -2371,6 +2446,17 @@ public class NativeToolkitDialog {
             updateFilterBadge.run();
         }, onFilterChanged);
         colSim.addView(etSim);
+        EditText etCompareCap = createFilterStudioInput(activity, "Compare Limit (100 - 50000)",
+                String.valueOf(DuplicateFinder.clampCompareLimit(currentCriteria.compareLimit)),
+                density, theme, s -> {
+                    try {
+                        currentCriteria.compareLimit = DuplicateFinder.clampCompareLimit(Integer.parseInt(s.trim()));
+                    } catch (Exception e) {
+                        currentCriteria.compareLimit = DuplicateFinder.DEFAULT_COMPARE_LIMIT;
+                    }
+                    updateFilterBadge.run();
+                }, onFilterChanged);
+        colSim.addView(etCompareCap);
         colSim.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         panelMediaStorage.addView(colSim);
 
@@ -3203,13 +3289,17 @@ public class NativeToolkitDialog {
                         updateBadge.run();
                     }, onFilterChanged));
 
-                    EditText etH = createFilterInput(activity, density, theme, "Image Hash Size (default: 16)");
-                    etH.setText(String.valueOf(currentCriteria.imageHeight));
-                    etH.addTextChangedListener(new DebounceWatcher(s -> {
-                        try { currentCriteria.imageHeight = Integer.parseInt(s); } catch (Exception e) { currentCriteria.imageHeight = 16; }
+                    EditText etCompareLimit = createFilterInput(activity, density, theme, "Compare Limit (100 - 50000, default: 5000)");
+                    etCompareLimit.setText(String.valueOf(DuplicateFinder.clampCompareLimit(currentCriteria.compareLimit)));
+                    etCompareLimit.addTextChangedListener(new DebounceWatcher(s -> {
+                        try {
+                            currentCriteria.compareLimit = DuplicateFinder.clampCompareLimit(Integer.parseInt(s.trim()));
+                        } catch (Exception e) {
+                            currentCriteria.compareLimit = DuplicateFinder.DEFAULT_COMPARE_LIMIT;
+                        }
                         updateBadge.run();
                     }, onFilterChanged));
-                    addHorizontalOrStackedInputs(activity, content, density, etThresh, etH);
+                    addHorizontalOrStackedInputs(activity, content, density, etThresh, etCompareLimit);
                 }));
 
         // 9. Size

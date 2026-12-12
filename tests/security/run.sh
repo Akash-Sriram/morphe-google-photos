@@ -13,6 +13,8 @@ javac --release 17 -Xlint:all,-serial,-rawtypes,-unchecked -d "$test_classes" \
     "$source_dir/ByteTrieSearch.java" \
     "$source_dir/StringTrieSearch.java" \
     "$source_dir/patches/CdnAssetDownloader.java" \
+    "$source_dir/patches/privacy/CleanShareScrubber.java" \
+    "$source_dir/patches/privacy/SharedLinkSanitizer.java" \
     "$source_dir/requests/Route.java" \
     "$source_dir/requests/TrustedGoogleMedia.java" \
     "$source_dir/requests/DynamicLinkRedirectResolver.java" \

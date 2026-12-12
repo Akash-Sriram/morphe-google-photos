@@ -46,23 +46,29 @@ private val diagnosticSharingPatch = resourcePatch {
             provider.setAttribute("android:grantUriPermissions", "true")
             application.appendChild(provider)
 
-            val serviceClass = "app.morphe.extension.shared.patches.toolkit.ExportForegroundService"
-            val existingServices = application.getElementsByTagName("service")
-            var hasExportService = false
-            for (i in 0 until existingServices.length) {
-                val el = existingServices.item(i) as? Element ?: continue
-                if (el.getAttribute("android:name") == serviceClass) {
-                    hasExportService = true
-                    break
+            fun ensureService(serviceName: String, permission: String? = null, foregroundServiceType: String? = null) {
+                val existingServices = application.getElementsByTagName("service")
+                for (i in 0 until existingServices.length) {
+                    val el = existingServices.item(i) as? Element ?: continue
+                    if (el.getAttribute("android:name") == serviceName) return
                 }
+                val serviceEl = doc.createElement("service").apply {
+                    setAttribute("android:name", serviceName)
+                    setAttribute("android:exported", "false")
+                    if (permission != null) setAttribute("android:permission", permission)
+                    if (foregroundServiceType != null) setAttribute("android:foregroundServiceType", foregroundServiceType)
+                }
+                application.appendChild(serviceEl)
             }
-            if (!hasExportService) {
-                val exportService = doc.createElement("service")
-                exportService.setAttribute("android:name", serviceClass)
-                exportService.setAttribute("android:exported", "false")
-                exportService.setAttribute("android:foregroundServiceType", "dataSync")
-                application.appendChild(exportService)
-            }
+
+            ensureService(
+                "app.morphe.extension.shared.patches.toolkit.ExportForegroundService",
+                foregroundServiceType = "dataSync",
+            )
+            ensureService(
+                "app.morphe.extension.shared.patches.toolkit.SafeOffloadJobService",
+                permission = "android.permission.BIND_JOB_SERVICE",
+            )
         }
     }
 }

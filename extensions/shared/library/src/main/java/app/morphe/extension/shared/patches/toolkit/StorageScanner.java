@@ -13,6 +13,7 @@ import android.database.CursorWindow;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -117,7 +118,7 @@ public class StorageScanner {
     }
 
     /**
-     * 1:1 criteria matching every filter from google_photos_toolkit.user.js (Lines 121-289)
+     * Native filter criteria for library, trash, archive, favorites, albums, and locked folder scans.
      */
     public static class FilterCriteria {
         public SourceType source = SourceType.LIBRARY;
@@ -151,6 +152,7 @@ public class StorageScanner {
         // 8. Similarity
         public float similarityThreshold = 0f; // 0 = disabled, 0.01 - 1.0
         public int imageHeight = 16;           // pixels for hashing (default 16)
+        public int compareLimit = 5000;        // max items per similarity scan (100 - 50000)
 
         // 9. Size (bytes)
         public long lowerBoundarySize = 0;
@@ -6033,6 +6035,244 @@ public class StorageScanner {
             if (db != null) try { db.close(); } catch (Throwable ignored) {}
         }
         return null;
+    }
+
+    /**
+     * Resolves a full-quality local original path or {@code content://} URI via:
+     * 1) exact {@code local_media.dedup_key},
+     * 2) {@code local_media} matching {@code filename} and {@code capture_timestamp} (±2s), or
+     * 3) Android {@code MediaStore} matching {@code DISPLAY_NAME} and {@code datetaken} (±2s),
+     * verifying byte size and pixel resolution before returning a candidate.
+     */
+    public static String resolveLocalOriginalPath(Context context, AccountInfo account, MediaItem item) {
+        if (context == null || item == null) return null;
+
+        // 1. Direct local_media dedup_key hit
+        if (account != null && item.dedupKey != null && !item.dedupKey.isEmpty()) {
+            String direct = resolveLocalFilePath(account, item.dedupKey);
+            if (isVerifiedLocalSource(context, direct, item)) {
+                return direct;
+            }
+        }
+
+        // 2. Fallback match inside local_media by filename + capture_timestamp (±2s)
+        if (account != null && account.dbPath != null && item.filename != null && !item.filename.isEmpty()) {
+            File dbFile = new File(account.dbPath);
+            if (dbFile.exists()) {
+                SQLiteDatabase db = null;
+                try {
+                    db = SQLiteDatabase.openDatabase(
+                            dbFile.getAbsolutePath(), null,
+                            SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
+                    if (hasTable(db, "local_media")) {
+                        String pathCol = hasColumn(db, "local_media", "content_uri") ? "content_uri"
+                                : hasColumn(db, "local_media", "filepath") ? "filepath"
+                                : hasColumn(db, "local_media", "_data") ? "_data"
+                                : hasColumn(db, "local_media", "file_path") ? "file_path" : null;
+                        String tsCol = hasColumn(db, "local_media", "capture_timestamp") ? "capture_timestamp"
+                                : hasColumn(db, "local_media", "utc_timestamp") ? "utc_timestamp" : null;
+                        if (pathCol != null && tsCol != null) {
+                            String sizeExpr = hasColumn(db, "local_media", "size_bytes") ? "size_bytes" : "0";
+                            String wExpr = hasColumn(db, "local_media", "width") ? "width" : "0";
+                            String hExpr = hasColumn(db, "local_media", "height") ? "height" : "0";
+                            String stateFilter = hasColumn(db, "local_media", "state")
+                                    ? " AND (state IS NULL OR state = 0)" : "";
+                            long itemMs = LocalOriginalStaging.normalizeEpochMs(item.captureTimestamp);
+                            long minTs = itemMs > LocalOriginalStaging.CAPTURE_TOLERANCE_MS
+                                    ? itemMs - LocalOriginalStaging.CAPTURE_TOLERANCE_MS : 0L;
+                            long maxTs = itemMs > 0L
+                                    ? itemMs + LocalOriginalStaging.CAPTURE_TOLERANCE_MS : Long.MAX_VALUE;
+                            boolean hasFn = hasColumn(db, "local_media", "filename");
+                            String sql = "SELECT " + pathCol + ", " + tsCol + ", " + sizeExpr + ", " + wExpr + ", " + hExpr
+                                    + " FROM local_media WHERE "
+                                    + (hasFn ? "filename = ? AND " : "")
+                                    + tsCol + " BETWEEN ? AND ?" + stateFilter + " LIMIT 16";
+                            String[] args = hasFn
+                                    ? new String[]{item.filename, String.valueOf(minTs), String.valueOf(maxTs)}
+                                    : new String[]{String.valueOf(minTs), String.valueOf(maxTs)};
+                            try (Cursor c = db.rawQuery(sql, args)) {
+                                while (c != null && c.moveToNext()) {
+                                    String path = c.getString(0);
+                                    long ts = c.getLong(1);
+                                    long sz = c.getLong(2);
+                                    int w = c.getInt(3);
+                                    int h = c.getInt(4);
+                                    if (path == null || path.isEmpty()) continue;
+                                    if (!hasFn && !item.filename.equalsIgnoreCase(new File(path).getName())) continue;
+                                    if (itemMs > 0L && !LocalOriginalStaging.withinTimestampTolerance(ts, itemMs)) continue;
+                                    if (isVerifiedLocalSource(context, path, item, sz, w, h)) {
+                                        return path;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (db != null) try { db.close(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+
+        // 3. Fallback match in Android MediaStore by DISPLAY_NAME + datetaken (±2s)
+        if (item.filename != null && !item.filename.isEmpty()) {
+            long itemMs = LocalOriginalStaging.normalizeEpochMs(item.captureTimestamp);
+            if (itemMs > 0L) {
+                Uri[] collections = new Uri[]{
+                        MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                };
+                String[] projection = new String[]{"_id", "_size", "width", "height", "datetaken"};
+                String selection = "_display_name = ? AND datetaken BETWEEN ? AND ?";
+                String[] selArgs = new String[]{
+                        item.filename,
+                        String.valueOf(itemMs - LocalOriginalStaging.CAPTURE_TOLERANCE_MS),
+                        String.valueOf(itemMs + LocalOriginalStaging.CAPTURE_TOLERANCE_MS)
+                };
+                ContentResolver cr = context.getContentResolver();
+                for (Uri baseUri : collections) {
+                    try (Cursor c = cr.query(baseUri, projection, selection, selArgs, null)) {
+                        while (c != null && c.moveToNext()) {
+                            long id = c.getLong(0);
+                            long sz = c.getLong(1);
+                            int w = c.getInt(2);
+                            int h = c.getInt(3);
+                            long taken = c.getLong(4);
+                            if (!LocalOriginalStaging.withinTimestampTolerance(taken, itemMs)) continue;
+                            if (!LocalOriginalStaging.matchesQuality(sz, w, h, item)) continue;
+                            String contentStr = ContentUris.withAppendedId(baseUri, id).toString();
+                            if (isVerifiedLocalSource(context, contentStr, item, sz, w, h)) {
+                                return contentStr;
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isVerifiedLocalSource(Context context, String source, MediaItem item) {
+        return isVerifiedLocalSource(context, source, item, 0L, 0, 0);
+    }
+
+    private static boolean isVerifiedLocalSource(Context context, String source, MediaItem item,
+                                                 long hintBytes, int hintW, int hintH) {
+        if (source == null || source.isEmpty() || item == null) return false;
+        if (source.startsWith("content://")) {
+            try (java.io.InputStream is = context.getContentResolver().openInputStream(Uri.parse(source))) {
+                if (is == null) return false;
+            } catch (Throwable t) {
+                return false;
+            }
+            if (hintBytes > 0L || item.sizeBytes <= 0L) {
+                return LocalOriginalStaging.matchesQuality(
+                        hintBytes > 0L ? hintBytes : Math.max(1L, item.sizeBytes), hintW, hintH, item);
+            }
+            return false;
+        }
+        String filePath = source.startsWith("file://") ? source.substring(7) : source;
+        File f = new File(filePath);
+        if (!f.exists() || !f.isFile() || !f.canRead()) return false;
+        long len = f.length();
+        int w = hintW;
+        int h = hintH;
+        boolean isVideo = item.duration > 0L
+                || (item.mimeType != null && item.mimeType.toLowerCase(Locale.ROOT).startsWith("video/"));
+        if ((w <= 0 || h <= 0) && item.width > 0 && item.height > 0 && !isVideo) {
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+                if (opts.outWidth > 0 && opts.outHeight > 0) {
+                    w = opts.outWidth;
+                    h = opts.outHeight;
+                }
+            } catch (Throwable ignored) {}
+        }
+        return LocalOriginalStaging.matchesQuality(len, w, h, item);
+    }
+
+    /**
+     * Reads favorite, archive, and album memberships for an item from {@code gphotos<id>.db}.
+     */
+    public static LibraryCarry.MetadataSnapshot readItemMetadataSnapshot(
+            Context context, int accountId, String dedupKey) {
+        if (context == null || dedupKey == null || dedupKey.isEmpty()) {
+            return new LibraryCarry.MetadataSnapshot(dedupKey, false, false, Collections.emptyList());
+        }
+        File dbFile = context.getDatabasePath("gphotos" + accountId + ".db");
+        if (dbFile == null || !dbFile.exists()) {
+            return new LibraryCarry.MetadataSnapshot(dedupKey, false, false, Collections.emptyList());
+        }
+        boolean isFav = false;
+        boolean isArch = false;
+        Set<String> albumKeys = new LinkedHashSet<>();
+        SQLiteDatabase db = null;
+        try {
+            db = SQLiteDatabase.openDatabase(
+                    dbFile.getAbsolutePath(), null,
+                    SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING);
+            if (hasTable(db, "remote_media")) {
+                String favCol = hasColumn(db, "remote_media", "is_favorite") ? "MAX(is_favorite)" : "0";
+                String archCol = hasColumn(db, "remote_media", "is_archived") ? "MAX(is_archived)" : "0";
+                try (Cursor c = db.rawQuery(
+                        "SELECT " + favCol + ", " + archCol + " FROM remote_media WHERE dedup_key = ?",
+                        new String[]{dedupKey})) {
+                    if (c != null && c.moveToFirst()) {
+                        isFav = c.getInt(0) == 1;
+                        isArch = c.getInt(1) == 1;
+                    }
+                }
+                if (hasColumn(db, "remote_media", "collection_id")) {
+                    String trashFilter = hasColumn(db, "remote_media", "trash_timestamp")
+                            ? " AND (trash_timestamp IS NULL OR trash_timestamp = 0)" : "";
+                    String stateFilter = hasColumn(db, "remote_media", "state")
+                            ? " AND (state IS NULL OR state = 0)" : "";
+                    String colFilter = hasTable(db, "collections")
+                            ? " AND collection_id IN (SELECT collection_media_key FROM collections)"
+                            : "";
+                    try (Cursor c = db.rawQuery(
+                            "SELECT DISTINCT collection_id FROM remote_media WHERE dedup_key = ?"
+                                    + " AND collection_id IS NOT NULL AND collection_id != ''"
+                                    + trashFilter + stateFilter + colFilter,
+                            new String[]{dedupKey})) {
+                        while (c != null && c.moveToNext()) {
+                            String ck = c.getString(0);
+                            if (ck != null && !ck.isEmpty()) albumKeys.add(ck);
+                        }
+                    }
+                }
+            }
+            if ((!isFav || !isArch) && hasTable(db, "media")) {
+                String favCol = hasColumn(db, "media", "is_favorite") ? "MAX(is_favorite)" : "0";
+                String archCol = hasColumn(db, "media", "is_archived") ? "MAX(is_archived)" : "0";
+                try (Cursor c = db.rawQuery(
+                        "SELECT " + favCol + ", " + archCol + " FROM media WHERE dedup_key = ?",
+                        new String[]{dedupKey})) {
+                    if (c != null && c.moveToFirst()) {
+                        if (c.getInt(0) == 1) isFav = true;
+                        if (c.getInt(1) == 1) isArch = true;
+                    }
+                }
+            }
+            if (hasTable(db, "shared_media") && hasColumn(db, "shared_media", "collection_id")) {
+                try (Cursor c = db.rawQuery(
+                        "SELECT DISTINCT collection_id FROM shared_media WHERE dedup_key = ?"
+                                + " AND collection_id IS NOT NULL AND collection_id != ''",
+                        new String[]{dedupKey})) {
+                    while (c != null && c.moveToNext()) {
+                        String ck = c.getString(0);
+                        if (ck != null && !ck.isEmpty()) albumKeys.add(ck);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Logger.printException(() -> "readItemMetadataSnapshot failed", t);
+        } finally {
+            if (db != null) try { db.close(); } catch (Throwable ignored) {}
+        }
+        return new LibraryCarry.MetadataSnapshot(dedupKey, isFav, isArch, new ArrayList<>(albumKeys));
     }
 
     public static final class LocalExportFile {

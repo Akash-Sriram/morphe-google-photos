@@ -50,7 +50,7 @@ private fun Method.fieldRefs(): Sequence<FieldReference> =
 @Suppress("unused")
 val toolkitBindingsPatch = bytecodePatch(
     name = "Google Photos toolkit",
-    description = "Enables the Native Media Toolkit, WebView Toolkit bridge, and resumable Batch Export Queue " +
+    description = "Enables the Native Media Toolkit, Safe Offload, Storage Cleaner, and resumable Batch Export Queue " +
         "inside Morphe Settings.",
     default = true,
 ) {

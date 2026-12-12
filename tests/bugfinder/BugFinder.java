@@ -336,6 +336,21 @@ public final class BugFinder {
                     report("SILENT_BINDING_NOOP", rel, lineNo,
                             "Extension binding lookup uses `?.returnEarly(...)`, silently skipping missing extension methods");
                 }
+                // Flag unguarded RETURN_VOID hooks reading p0..p9 without ReturnVoidSafety
+                if (line.contains("Opcode.RETURN_VOID")) {
+                    String joined = String.join("\n", lines);
+                    if (!joined.contains("ReturnVoidSafety")) {
+                        StringBuilder window = new StringBuilder();
+                        int end = Math.min(lines.size(), i + 15);
+                        for (int k = i; k < end; k++) {
+                            window.append(lines.get(k)).append('\n');
+                        }
+                        if (java.util.regex.Pattern.compile("invoke-static[^\\n]*\\{[^}]*\\bp[0-9]+\\b").matcher(window).find()) {
+                            report("RETURN_PARAM_CLOBBER", rel, lineNo,
+                                    "RETURN_VOID hook reads parameter register without ReturnVoidSafety verification");
+                        }
+                    }
+                }
             }
         }
     }

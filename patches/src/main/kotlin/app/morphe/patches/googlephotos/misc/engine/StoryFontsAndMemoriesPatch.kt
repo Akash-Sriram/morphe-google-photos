@@ -8,6 +8,7 @@ import app.morphe.patches.googlephotos.misc.flags.MemoryViewBinderClinitFingerpr
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontLoaderDispatcherFingerprint
 import app.morphe.patches.googlephotos.misc.flags.SkottieFontUriResolverFingerprint
 import app.morphe.patches.shared.compat.AppCompatibilities
+import app.morphe.util.ReturnVoidSafety
 import app.morphe.util.findMutableMethodOf
 import app.morphe.util.returnEarly
 import app.morphe.util.setExtensionIsPatchIncluded
@@ -222,14 +223,20 @@ val storyFontsAndMemoriesPatch = bytecodePatch(
                     }
                 }
 
-                // Inject Google Sans typography on memory card view
-                val returnIndex = instructions?.indexOfLast { it.opcode == Opcode.RETURN_VOID } ?: -1
-                if (returnIndex != -1) {
-                    mutableBind.addInstructions(
-                        returnIndex,
-                        """
-                        invoke-static/range { p1 .. p1 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->applyMemoryCardFonts(Ljava/lang/Object;)V
-                        """.trimIndent(),
+                // Inject Google Sans typography on memory card view at verified un-clobbered returns.
+                val safeReturnIndices = ReturnVoidSafety.findSafeReturnIndices(mutableBind, Opcode.RETURN_VOID, 1)
+                if (safeReturnIndices.isNotEmpty()) {
+                    for (retIdx in safeReturnIndices) {
+                        mutableBind.addInstructions(
+                            retIdx,
+                            """
+                            invoke-static/range { p1 .. p1 }, Lapp/morphe/extension/shared/patches/StoryFontResolver;->applyMemoryCardFonts(Ljava/lang/Object;)V
+                            """.trimIndent(),
+                        )
+                    }
+                } else {
+                    Logger.getLogger("StoryFontsAndMemoriesPatch").warning(
+                        "Skipping applyMemoryCardFonts return hook: p1 clobbered or no RETURN_VOID in ${mutableBind.definingClass}->${mutableBind.name}",
                     )
                 }
             }
