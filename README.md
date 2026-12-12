@@ -168,7 +168,6 @@ See [COMMANDS.md](COMMANDS.md) for release, ADB deployment, and binding verifica
 | **[kazexor-patches](https://github.com/k4z3x0r/kazexor-patches)** | [k4z3x0r](https://github.com/k4z3x0r) | Hybrid 4K + Pixel 10 AI spoofing concept, Telemetry removal, Biometric App Lock / `FLAG_SECURE` Recents shield, and `dexdump -c` verification ideas |
 | **[GPhotos-MediaScanner](https://github.com/hmy0901/GPhotos-MediaScanner)** | [hmy0901](https://github.com/hmy0901) | Original concept and independent local/USB media scanner patch (`ContentResolver` media bridge, SQLite scanner, >200 MiB bypass) expanded here with SAF picker & `CROSS JOIN` optimizations |
 | **[morphe-patches](https://github.com/rushiranpise/morphe-patches)** | [rushiranpise](https://github.com/rushiranpise) | `SystemProperties` spoofing port in `SpoofFeaturesPatch` |
-| **[PR #123](https://github.com/Akash-Sriram/morphe-google-photos/pull/123)** | [oviron](https://github.com/oviron) | Google Photos `8.4.0.1038368332` inlined Skottie font-loader support |
 
 ---
 
