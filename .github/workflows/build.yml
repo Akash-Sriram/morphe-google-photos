@@ -5,17 +5,14 @@ on:
   push:
     branches:
       - main
-      - dev
     paths-ignore:
       - '**.md'
       - 'docs/**'
       - '.github/ISSUE_TEMPLATE/**'
       - '.github/workflows/format_issue_logs.yml'
-      - '.github/workflows/open_pull_request.yml'
   pull_request:
     branches:
       - main
-      - dev
     paths-ignore:
       - '**.md'
       - 'docs/**'

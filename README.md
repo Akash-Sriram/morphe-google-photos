@@ -1,6 +1,6 @@
 # Morphe Google Photos (MGP)
 
-[![Dev Release](https://img.shields.io/github/v/release/Akash-Sriram/morphe-google-photos?include_prereleases&label=Dev%20Release&color=blue)](https://github.com/Akash-Sriram/morphe-google-photos/releases)
+[![Release](https://img.shields.io/github/v/release/Akash-Sriram/morphe-google-photos?label=Release&color=blue)](https://github.com/Akash-Sriram/morphe-google-photos/releases)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%20v3.0-green.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
 **Morphe Google Photos (MGP)** is a modular patch suite for **Google Photos** (`com.google.android.apps.photos`), derived from [RookieEnough/De-Vanced](https://github.com/RookieEnough/De-Vanced). It brings Pixel backup spoofing, non-root GmsCore/MicroG support, DCIM backup & timeline folder controls, a resumable batch media toolkit, Phenotype flag management, OLED dark theme, optional AI model seeding, and a Material 3 **Morphe Control Hub**.
@@ -12,7 +12,7 @@
 ## 🎯 Supported Google Photos Versions
 
 <!-- PATCHES_START EXPANDED -->
-> **[v1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/releases/tag/v1.20.0-dev.7)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`dev`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**16 patches** across **1 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
+> **[v1.20.0-dev.7](https://github.com/Akash-Sriram/morphe-google-photos/releases/tag/v1.20.0-dev.7)**&nbsp;&nbsp;&middot;&nbsp;&nbsp;`main`&nbsp;&nbsp;&middot;&nbsp;&nbsp;**16 patches** across **1 apps**&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Full details](PATCHES.md)
 
 | # | App | Patches | Version | Package |
 |---|---|---|---|---|
@@ -31,9 +31,9 @@
 
 ---
 
-## 🧩 Modular Patches (`v1.20.0-dev`)
+## 🧩 Modular Patches (`v1.20.0`)
 
-Starting with `v1.20.0-dev`, the legacy monolithic `Morphe Core` patch has been unbundled into **16 independently selectable patches** (`14` enabled by default, `2` optional):
+Starting with `v1.20.0`, the legacy monolithic `Morphe Core` patch has been unbundled into **16 independently selectable patches** (`14` enabled by default, `2` optional):
 
 * **Modular & standalone:** Core capabilities (`Spoof features`, `GmsCore support`, `Remove telemetry & analytics`, `DCIM & backup folder control`, `Floating tab bar`, `Story fonts & Memory carousel`) work cleanly even without `Morphe settings`.
 * **Stock-aligned defaults with control:** Features like `Upload photos only` and `Auto-download AI models` preserve stock behavior by default while letting you enable or customize them at patch time or inside **Morphe Settings**.
@@ -152,6 +152,22 @@ The percentage displayed on the *"Free up space"* screen measures local device s
 ```
 
 See [COMMANDS.md](COMMANDS.md) for release, ADB deployment, and binding verification workflows.
+
+---
+
+## 🙏 Credits & Acknowledgements
+
+| Project | Author | Contribution |
+|---|---|---|
+| **[De-Vanced](https://github.com/RookieEnough/De-Vanced)** | [RookieEnough](https://github.com/RookieEnough) | Original foundation and inspiration for Google Photos patching |
+| **[GMS-Flags-Reborn](https://github.com/polodarb/GMS-Flags-Reborn)** | [polodarb](https://github.com/polodarb) | In-app Phenotype flag manipulation concepts and flag databases |
+| **[XposedPhotosFIX](https://github.com/RevealedSoulEven/XposedPhotosFIX)** | [RevealedSoulEven](https://github.com/RevealedSoulEven) | DCIM and selective folder backup decoupling implementations |
+| **[Google-Photos-Toolkit](https://github.com/xob0t/Google-Photos-Toolkit)** | [xob0t](https://github.com/xob0t) | Media management utilities and batch creation tools |
+| **[MorpheApp](https://github.com/MorpheApp)** | [Morphe](https://github.com/MorpheApp) | Core patch engine, runtime extensions, and patcher ecosystem |
+| **[morphe-patches](https://github.com/kasimeka/morphe-patches)** | [kasimeka](https://github.com/kasimeka) | Native Kotlin/M3 UI direction, Share Privacy / EXIF scrubbing & Safe Offload hardening inspiration, and return-register safety checks |
+| **[kazexor-patches](https://github.com/k4z3x0r/kazexor-patches)** | [k4z3x0r](https://github.com/k4z3x0r) | Hybrid 4K + Pixel 10 AI spoofing concept, Telemetry removal, Biometric App Lock / `FLAG_SECURE` Recents shield, and `dexdump -c` verification ideas |
+| **[PR #123](https://github.com/Akash-Sriram/morphe-google-photos/pull/123)** | [oviron](https://github.com/oviron) | Google Photos `8.4.0.1038368332` inlined Skottie font-loader support |
+| **gphotos-usb-scanner** | [Akash-Sriram](https://github.com/Akash-Sriram) | Two-phase External Storage & USB Media Scanner, SAF picker, `Collections` device-folders SQL `CROSS JOIN` fix, and >200 MiB backup limit bypass |
 
 ---
 
